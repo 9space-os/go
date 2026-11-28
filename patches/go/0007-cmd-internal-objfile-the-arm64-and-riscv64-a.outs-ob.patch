@@ -1,0 +1,31 @@
+From 0d667c4bf9251f9d8c27ef10f4b16ac3e2426816 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sat, 28 Nov 2026 13:58:07 +0100
+Subject: [PATCH 7/8] cmd/internal/objfile: the arm64 and riscv64 a.outs
+ (objdump, nm, addr2line)
+
+objdump said 'unsupported architecture' for 9front's arm64 a.out (R_MAGIC)
+and 9space's riscv64 one (Y_MAGIC); their magics are unexported in
+debug/plan9obj, so as numbers here. Run: go tool objdump on a
+plan9/riscv64 hello world.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cmd/internal/objfile/plan9obj.go | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/cmd/internal/objfile/plan9obj.go b/src/cmd/internal/objfile/plan9obj.go
+index edd40230..9a55b0c1 100644
+--- a/src/cmd/internal/objfile/plan9obj.go
++++ b/src/cmd/internal/objfile/plan9obj.go
+@@ -137,6 +137,10 @@ func (f *plan9File) goarch() string {
+ 		return "amd64"
+ 	case plan9obj.MagicARM:
+ 		return "arm"
++	case (4*28+0)*28 + 7 + plan9obj.Magic64: // 9front's arm64 (R_MAGIC, unexported in debug/plan9obj)
++		return "arm64"
++	case (4*30+0)*30 + 7: // 9space's riscv64 (Y_MAGIC, unexported in debug/plan9obj)
++		return "riscv64"
+ 	}
+ 	return ""
+ }

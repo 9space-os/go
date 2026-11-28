@@ -1,0 +1,1460 @@
+From a3d5e48922f01405488728e1c0f9c005bd4d4a74 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sat, 28 Nov 2026 13:58:07 +0100
+Subject: [PATCH 8/8] plan9/riscv64: a port for 9space's riscv64 kernel
+
+The OS layer only (Go's riscv64 compiler, assembler and linker are there),
+after plan9/arm64's:
+- cmd/dist, internal/platform: plan9/riscv64 a port (no cgo).
+- cmd/link: the kernel's riscv64 a.out, Y_MAGIC (AOUT_MAGIC in
+  9/riscv64/dat.h): the 32-byte header, text at UTZERO+32 = 0x1020, data
+  on the next page (sysproc.c's default alignment). debug/plan9obj and
+  cmd/go know the magic.
+- runtime: rt0 (Tos in X8, argc at 0(X2): execregs in 9/riscv64/trap.c),
+  system calls (the number in X8, ECALL, the arguments read by the kernel
+  from 8(X2) on in 8-byte slots, the result in X8), notes (sigtramp on the
+  gsignal stack, noted; sigpanictramp pushes the faulting function's RA as
+  signal_riscv64.go's preparePanic does), the Ureg of
+  /riscv64/include/ureg.h; g lives in X27 only (tls_riscv64.s: no TLS on
+  plan9). cputicks stays RDTIME: the kernel sets scounteren 7.
+- syscall, cmd/vendor/golang.org/x/sys/plan9: asm and zsyscall for riscv64.
+
+Run: scripts/build.sh with objtype=riscv64 (std and cmd for
+plan9/riscv64), a hello world cross-built, its header and code checked
+with objdump. Not run in a guest yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cmd/dist/build.go                         |   1 +
+ src/cmd/go/internal/work/exec.go              |   1 +
+ src/cmd/link/internal/riscv64/obj.go          |  15 +
+ .../x/sys/plan9/asm_plan9_riscv64.s           |  30 ++
+ .../x/sys/plan9/zsyscall_plan9_riscv64.go     | 284 ++++++++++++++++
+ src/debug/plan9obj/file.go                    |   2 +-
+ src/debug/plan9obj/plan9obj.go                |   4 +
+ src/internal/platform/zosarch.go              |   2 +
+ src/runtime/defs_plan9_riscv64.go             | 110 ++++++
+ src/runtime/os_plan9_riscv64.go               |  13 +
+ src/runtime/rt0_plan9_riscv64.s               |  18 +
+ src/runtime/sys_plan9_riscv64.s               | 317 ++++++++++++++++++
+ src/runtime/tls_riscv64.s                     |   9 +
+ src/syscall/asm_plan9_riscv64.s               | 178 ++++++++++
+ src/syscall/zsyscall_plan9_riscv64.go         | 284 ++++++++++++++++
+ 15 files changed, 1267 insertions(+), 1 deletion(-)
+ create mode 100644 src/cmd/vendor/golang.org/x/sys/plan9/asm_plan9_riscv64.s
+ create mode 100644 src/cmd/vendor/golang.org/x/sys/plan9/zsyscall_plan9_riscv64.go
+ create mode 100644 src/runtime/defs_plan9_riscv64.go
+ create mode 100644 src/runtime/os_plan9_riscv64.go
+ create mode 100644 src/runtime/rt0_plan9_riscv64.s
+ create mode 100644 src/runtime/sys_plan9_riscv64.s
+ create mode 100644 src/syscall/asm_plan9_riscv64.s
+ create mode 100644 src/syscall/zsyscall_plan9_riscv64.go
+
+diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
+index e1029af8..928e077e 100644
+--- a/src/cmd/dist/build.go
++++ b/src/cmd/dist/build.go
+@@ -1828,6 +1828,7 @@ var cgoEnabled = map[string]bool{
+ 	"plan9/amd64":     true,
+ 	"plan9/arm":       false,
+ 	"plan9/arm64":     true,
++	"plan9/riscv64":   false,
+ 	"solaris/amd64":   true,
+ 	"windows/386":     true,
+ 	"windows/amd64":   true,
+diff --git a/src/cmd/go/internal/work/exec.go b/src/cmd/go/internal/work/exec.go
+index 19917b70..1f6e0f23 100644
+--- a/src/cmd/go/internal/work/exec.go
++++ b/src/cmd/go/internal/work/exec.go
+@@ -2164,6 +2164,7 @@ var objectMagic = [][]byte{
+ 	{0x00, 0x00, 0x8a, 0x97},                  // Plan 9 amd64
+ 	{0x00, 0x00, 0x06, 0x47},                  // Plan 9 arm
+ 	{0x00, 0x00, 0x8c, 0x47},                  // Plan 9 arm64 (9front)
++	{0x00, 0x00, 0x0e, 0x17},                  // Plan 9 riscv64 (9space)
+ 	{0x00, 0x61, 0x73, 0x6D},                  // WASM
+ 	{0x01, 0xDF},                              // XCOFF 32bit
+ 	{0x01, 0xF7},                              // XCOFF 64bit
+diff --git a/src/cmd/link/internal/riscv64/obj.go b/src/cmd/link/internal/riscv64/obj.go
+index 87f49868..fb161fc1 100644
+--- a/src/cmd/link/internal/riscv64/obj.go
++++ b/src/cmd/link/internal/riscv64/obj.go
+@@ -33,6 +33,11 @@ func Init() (*sys.Arch, ld.Arch) {
+ 		TrampLimit: 1,
+ 		Trampoline: trampoline,
+ 
++		// 9space's riscv64 a.out (Y_MAGIC, the kernel's AOUT_MAGIC):
++		// the 32-byte header with a 32-bit entry.
++		Plan9Magic:  uint32(4*30*30 + 7), // Y_MAGIC
++		Plan9_64Bit: false,
++
+ 		Gentext:     gentext,
+ 		GenSymsLate: genSymsLate,
+ 		Machoreloc1: machoreloc1,
+@@ -67,6 +72,16 @@ func archinit(ctxt *ld.Link) {
+ 		if *ld.FlagTextAddr == -1 {
+ 			*ld.FlagTextAddr = ld.Rnd(0x10000, *ld.FlagRound) + int64(ld.HEADR)
+ 		}
++	case objabi.Hplan9:
++		// text at UTZERO (4K) after the header, data on the next
++		// page (the kernel's default a.out alignment, sysproc.c)
++		ld.HEADR = 32
++		if *ld.FlagRound == -1 {
++			*ld.FlagRound = 4096
++		}
++		if *ld.FlagTextAddr == -1 {
++			*ld.FlagTextAddr = ld.Rnd(4096, *ld.FlagRound) + int64(ld.HEADR)
++		}
+ 	default:
+ 		ld.Exitf("unknown -H option: %v", ctxt.HeadType)
+ 	}
+diff --git a/src/cmd/vendor/golang.org/x/sys/plan9/asm_plan9_riscv64.s b/src/cmd/vendor/golang.org/x/sys/plan9/asm_plan9_riscv64.s
+new file mode 100644
+index 00000000..4b59de15
+--- /dev/null
++++ b/src/cmd/vendor/golang.org/x/sys/plan9/asm_plan9_riscv64.s
+@@ -0,0 +1,30 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "textflag.h"
++
++//
++// System call support for riscv64, Plan 9
++//
++
++// Just jump to package syscall's implementation for all these functions.
++// The runtime may know about them.
++
++TEXT	·Syscall(SB),NOSPLIT,$0-64
++	JMP	syscall·Syscall(SB)
++
++TEXT	·Syscall6(SB),NOSPLIT,$0-88
++	JMP	syscall·Syscall6(SB)
++
++TEXT ·RawSyscall(SB),NOSPLIT,$0-56
++	JMP	syscall·RawSyscall(SB)
++
++TEXT	·RawSyscall6(SB),NOSPLIT,$0-80
++	JMP	syscall·RawSyscall6(SB)
++
++TEXT ·seek(SB),NOSPLIT,$0-56
++	JMP	syscall·seek(SB)
++
++TEXT ·exit(SB),NOSPLIT,$0-8
++	JMP	syscall·exit(SB)
+diff --git a/src/cmd/vendor/golang.org/x/sys/plan9/zsyscall_plan9_riscv64.go b/src/cmd/vendor/golang.org/x/sys/plan9/zsyscall_plan9_riscv64.go
+new file mode 100644
+index 00000000..3d53a445
+--- /dev/null
++++ b/src/cmd/vendor/golang.org/x/sys/plan9/zsyscall_plan9_riscv64.go
+@@ -0,0 +1,284 @@
++// go run mksyscall.go -l32 -plan9 -tags plan9,riscv64 syscall_plan9.go
++// Code generated by the command above; see README.md. DO NOT EDIT.
++
++//go:build plan9 && riscv64
++
++package plan9
++
++import "unsafe"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func fd2path(fd int, buf []byte) (err error) {
++	var _p0 unsafe.Pointer
++	if len(buf) > 0 {
++		_p0 = unsafe.Pointer(&buf[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_FD2PATH, uintptr(fd), uintptr(_p0), uintptr(len(buf)))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func pipe(p *[2]int32) (err error) {
++	r0, _, e1 := Syscall(SYS_PIPE, uintptr(unsafe.Pointer(p)), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func await(s []byte) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(s) > 0 {
++		_p0 = unsafe.Pointer(&s[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_AWAIT, uintptr(_p0), uintptr(len(s)), 0)
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func open(path string, mode int) (fd int, err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_OPEN, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	fd = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func create(path string, mode int, perm uint32) (fd int, err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_CREATE, uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm))
++	fd = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func remove(path string) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_REMOVE, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func stat(path string, edir []byte) (n int, err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	var _p1 unsafe.Pointer
++	if len(edir) > 0 {
++		_p1 = unsafe.Pointer(&edir[0])
++	} else {
++		_p1 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_STAT, uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(edir)))
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func bind(name string, old string, flag int) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(name)
++	if err != nil {
++		return
++	}
++	var _p1 *byte
++	_p1, err = BytePtrFromString(old)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_BIND, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), uintptr(flag))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func mount(fd int, afd int, old string, flag int, aname string) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(old)
++	if err != nil {
++		return
++	}
++	var _p1 *byte
++	_p1, err = BytePtrFromString(aname)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall6(SYS_MOUNT, uintptr(fd), uintptr(afd), uintptr(unsafe.Pointer(_p0)), uintptr(flag), uintptr(unsafe.Pointer(_p1)), 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func wstat(path string, edir []byte) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	var _p1 unsafe.Pointer
++	if len(edir) > 0 {
++		_p1 = unsafe.Pointer(&edir[0])
++	} else {
++		_p1 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_WSTAT, uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(edir)))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func chdir(path string) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_CHDIR, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Dup(oldfd int, newfd int) (fd int, err error) {
++	r0, _, e1 := Syscall(SYS_DUP, uintptr(oldfd), uintptr(newfd), 0)
++	fd = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Pread(fd int, p []byte, offset int64) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(p) > 0 {
++		_p0 = unsafe.Pointer(&p[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall6(SYS_PREAD, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), uintptr(offset>>32), 0)
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Pwrite(fd int, p []byte, offset int64) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(p) > 0 {
++		_p0 = unsafe.Pointer(&p[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall6(SYS_PWRITE, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), uintptr(offset>>32), 0)
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Close(fd int) (err error) {
++	r0, _, e1 := Syscall(SYS_CLOSE, uintptr(fd), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Fstat(fd int, edir []byte) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(edir) > 0 {
++		_p0 = unsafe.Pointer(&edir[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_FSTAT, uintptr(fd), uintptr(_p0), uintptr(len(edir)))
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Fwstat(fd int, edir []byte) (err error) {
++	var _p0 unsafe.Pointer
++	if len(edir) > 0 {
++		_p0 = unsafe.Pointer(&edir[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_FWSTAT, uintptr(fd), uintptr(_p0), uintptr(len(edir)))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
+diff --git a/src/debug/plan9obj/file.go b/src/debug/plan9obj/file.go
+index ad17d7d9..7da2b901 100644
+--- a/src/debug/plan9obj/file.go
++++ b/src/debug/plan9obj/file.go
+@@ -130,7 +130,7 @@ func (f *File) Close() error {
+ func parseMagic(magic []byte) (uint32, error) {
+ 	m := binary.BigEndian.Uint32(magic)
+ 	switch m {
+-	case Magic386, MagicAMD64, MagicARM, magicARM64:
++	case Magic386, MagicAMD64, MagicARM, magicARM64, magicRISCV64:
+ 		return m, nil
+ 	}
+ 	return 0, &formatError{0, "bad magic number", magic}
+diff --git a/src/debug/plan9obj/plan9obj.go b/src/debug/plan9obj/plan9obj.go
+index 61ebfb7a..21c48344 100644
+--- a/src/debug/plan9obj/plan9obj.go
++++ b/src/debug/plan9obj/plan9obj.go
+@@ -38,3 +38,7 @@ const (
+ // magicARM64 is 9front's arm64 a.out (7l), R_MAGIC; unexported, so as not
+ // to add to the package's API.
+ const magicARM64 = (4*28+0)*28 + 7 + Magic64
++
++// magicRISCV64 is 9space's riscv64 a.out, Y_MAGIC (the 32-byte header);
++// unexported for the same reason.
++const magicRISCV64 = (4*30+0)*30 + 7
+diff --git a/src/internal/platform/zosarch.go b/src/internal/platform/zosarch.go
+index 7dd51fbf..b64a0482 100644
+--- a/src/internal/platform/zosarch.go
++++ b/src/internal/platform/zosarch.go
+@@ -53,6 +53,7 @@ var List = []OSArch{
+ 	{"plan9", "amd64"},
+ 	{"plan9", "arm"},
+ 	{"plan9", "arm64"},
++	{"plan9", "riscv64"},
+ 	{"solaris", "amd64"},
+ 	{"wasip1", "wasm"},
+ 	{"windows", "386"},
+@@ -106,6 +107,7 @@ var distInfo = map[OSArch]osArchInfo{
+ 	{"plan9", "amd64"}:     {CgoSupported: true},
+ 	{"plan9", "arm"}:       {},
+ 	{"plan9", "arm64"}:     {CgoSupported: true},
++	{"plan9", "riscv64"}:   {},
+ 	{"solaris", "amd64"}:   {CgoSupported: true},
+ 	{"wasip1", "wasm"}:     {},
+ 	{"windows", "386"}:     {CgoSupported: true, FirstClass: true},
+diff --git a/src/runtime/defs_plan9_riscv64.go b/src/runtime/defs_plan9_riscv64.go
+new file mode 100644
+index 00000000..95db5569
+--- /dev/null
++++ b/src/runtime/defs_plan9_riscv64.go
+@@ -0,0 +1,110 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++const _PAGESIZE = 0x1000
++
++// Ureg of 9space's riscv64 kernel (/riscv64/include/ureg.h): regs[n] is
++// X(n), but slot 0 holds the pc.
++type ureg struct {
++	pc      uint64 /* instead of r0 */
++	link    uint64 /* r1 */
++	sp      uint64 /* r2 */
++	r3      uint64
++	r4      uint64
++	r5      uint64
++	r6      uint64
++	r7      uint64
++	r8      uint64 /* the system call number and result */
++	r9      uint64
++	r10     uint64
++	r11     uint64
++	r12     uint64
++	r13     uint64
++	r14     uint64
++	r15     uint64
++	r16     uint64
++	r17     uint64
++	r18     uint64
++	r19     uint64
++	r20     uint64
++	r21     uint64
++	r22     uint64
++	r23     uint64
++	r24     uint64
++	r25     uint64
++	r26     uint64
++	r27     uint64 /* g */
++	r28     uint64
++	r29     uint64
++	r30     uint64
++	r31     uint64
++	status  uint64 /* sstatus */
++	ie      uint64
++	cause   uint64 /* scause, the trap's type */
++	tval    uint64 /* the faulting address */
++	curmode uint64
++}
++
++type sigctxt struct {
++	u *ureg
++}
++
++//go:nosplit
++//go:nowritebarrierrec
++func (c *sigctxt) pc() uintptr { return uintptr(c.u.pc) }
++
++func (c *sigctxt) sp() uintptr { return uintptr(c.u.sp) }
++func (c *sigctxt) lr() uintptr { return uintptr(c.u.link) }
++
++func (c *sigctxt) setpc(x uintptr) { c.u.pc = uint64(x) }
++func (c *sigctxt) setsp(x uintptr) { c.u.sp = uint64(x) }
++func (c *sigctxt) setlr(x uintptr) { c.u.link = uint64(x) }
++
++// savelr keeps the interrupted RA in T0 (X5) for sigpanictramp, which
++// pushes it as the faulting function's saved RA (signal_riscv64.go's
++// preparePanic does the same).
++func (c *sigctxt) savelr(x uintptr) { c.u.r5 = uint64(x) }
++
++func dumpregs(u *ureg) {
++	print("pc    ", hex(u.pc), "\n")
++	print("ra    ", hex(u.link), "\n")
++	print("sp    ", hex(u.sp), "\n")
++	print("r3    ", hex(u.r3), "\n")
++	print("r4    ", hex(u.r4), "\n")
++	print("r5    ", hex(u.r5), "\n")
++	print("r6    ", hex(u.r6), "\n")
++	print("r7    ", hex(u.r7), "\n")
++	print("r8    ", hex(u.r8), "\n")
++	print("r9    ", hex(u.r9), "\n")
++	print("r10   ", hex(u.r10), "\n")
++	print("r11   ", hex(u.r11), "\n")
++	print("r12   ", hex(u.r12), "\n")
++	print("r13   ", hex(u.r13), "\n")
++	print("r14   ", hex(u.r14), "\n")
++	print("r15   ", hex(u.r15), "\n")
++	print("r16   ", hex(u.r16), "\n")
++	print("r17   ", hex(u.r17), "\n")
++	print("r18   ", hex(u.r18), "\n")
++	print("r19   ", hex(u.r19), "\n")
++	print("r20   ", hex(u.r20), "\n")
++	print("r21   ", hex(u.r21), "\n")
++	print("r22   ", hex(u.r22), "\n")
++	print("r23   ", hex(u.r23), "\n")
++	print("r24   ", hex(u.r24), "\n")
++	print("r25   ", hex(u.r25), "\n")
++	print("r26   ", hex(u.r26), "\n")
++	print("g     ", hex(u.r27), "\n")
++	print("r28   ", hex(u.r28), "\n")
++	print("r29   ", hex(u.r29), "\n")
++	print("r30   ", hex(u.r30), "\n")
++	print("r31   ", hex(u.r31), "\n")
++	print("status", hex(u.status), "\n")
++	print("ie    ", hex(u.ie), "\n")
++	print("cause ", hex(u.cause), "\n")
++	print("tval  ", hex(u.tval), "\n")
++}
++
++func sigpanictramp()
+diff --git a/src/runtime/os_plan9_riscv64.go b/src/runtime/os_plan9_riscv64.go
+new file mode 100644
+index 00000000..0ff95427
+--- /dev/null
++++ b/src/runtime/os_plan9_riscv64.go
+@@ -0,0 +1,13 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++// cputicks is asm_riscv64.s's RDTIME: 9space's riscv64 kernel lets user
++// mode read the counters (scounteren 7, 9/riscv64/trap.c).
++
++// The runtime's heap segment in a cgo program (mem_plan9.go); plan9/riscv64
++// has no cgo yet. The user space is 256 GB (USTKTOP, sv39), a segment at
++// most 8 GB (SEGMAPSIZE): from 64 GB on, far above the break.
++const heapSegBase = 0x1000000000
+diff --git a/src/runtime/rt0_plan9_riscv64.s b/src/runtime/rt0_plan9_riscv64.s
+new file mode 100644
+index 00000000..6fdf965b
+--- /dev/null
++++ b/src/runtime/rt0_plan9_riscv64.s
+@@ -0,0 +1,18 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "textflag.h"
++
++// 9space's riscv64 kernel starts a program (sysexec, execregs in
++// 9/riscv64/trap.c) with X8 = its Tos, argc at 0(X2) and the argv
++// pointers following it; RA is 0.
++TEXT _rt0_riscv64_plan9(SB),NOSPLIT|NOFRAME,$0
++	MOV	X8, _tos(SB)
++	MOV	0(X2), A0	// argc
++	ADD	$8, X2, A1	// argv
++	AND	$~15, X2	// a 16-byte aligned stack for rt0_go
++	MOV	$runtime·rt0_go(SB), T0
++	JALR	ZERO, T0
++
++GLOBL _tos(SB), NOPTR, $8
+diff --git a/src/runtime/sys_plan9_riscv64.s b/src/runtime/sys_plan9_riscv64.s
+new file mode 100644
+index 00000000..21f68d10
+--- /dev/null
++++ b/src/runtime/sys_plan9_riscv64.s
+@@ -0,0 +1,317 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "go_asm.h"
++#include "textflag.h"
++
++// from ../syscall/zsysnum_plan9.go
++
++#define SYS_SYSR1       0
++#define SYS_BIND        2
++#define SYS_CHDIR       3
++#define SYS_CLOSE       4
++#define SYS_DUP         5
++#define SYS_ALARM       6
++#define SYS_EXEC        7
++#define SYS_EXITS       8
++#define SYS_FAUTH       10
++#define SYS_SEGBRK      12
++#define SYS_OPEN        14
++#define SYS_OSEEK       16
++#define SYS_SLEEP       17
++#define SYS_RFORK       19
++#define SYS_PIPE        21
++#define SYS_CREATE      22
++#define SYS_FD2PATH     23
++#define SYS_BRK_        24
++#define SYS_REMOVE      25
++#define SYS_NOTIFY      28
++#define SYS_NOTED       29
++#define SYS_SEGATTACH   30
++#define SYS_SEGDETACH   31
++#define SYS_SEGFREE     32
++#define SYS_SEGFLUSH    33
++#define SYS_RENDEZVOUS  34
++#define SYS_UNMOUNT     35
++#define SYS_SEMACQUIRE  37
++#define SYS_SEMRELEASE  38
++#define SYS_SEEK        39
++#define SYS_FVERSION    40
++#define SYS_ERRSTR      41
++#define SYS_STAT        42
++#define SYS_FSTAT       43
++#define SYS_WSTAT       44
++#define SYS_FWSTAT      45
++#define SYS_MOUNT       46
++#define SYS_AWAIT       47
++#define SYS_PREAD       50
++#define SYS_PWRITE      51
++#define SYS_TSEMACQUIRE 52
++#define SYS_NSEC        53
++
++// 9space's riscv64 system calls (9/riscv64/trap.c): the number in X8,
++// ECALL; the arguments are read from 8(X2) on, one 8-byte slot each
++// (an int32 from the slot's low half), which is where a frameless
++// function's arguments are (arg+0(FP)) on entry; the result is in X8.
++// The kernel restores every other register.
++
++//func open(name *byte, mode, perm int32) int32
++TEXT runtime·open(SB),NOSPLIT,$0-20
++	MOV	$SYS_OPEN, X8
++	ECALL
++	MOVW	X8, ret+16(FP)
++	RET
++
++//func pread(fd int32, buf unsafe.Pointer, nbytes int32, offset int64) int32
++TEXT runtime·pread(SB),NOSPLIT,$0-36
++	MOV	$SYS_PREAD, X8
++	ECALL
++	MOVW	X8, ret+32(FP)
++	RET
++
++//func pwrite(fd int32, buf unsafe.Pointer, nbytes int32, offset int64) int32
++TEXT runtime·pwrite(SB),NOSPLIT,$0-36
++	MOV	$SYS_PWRITE, X8
++	ECALL
++	MOVW	X8, ret+32(FP)
++	RET
++
++//func closefd(fd int32) int32
++TEXT runtime·closefd(SB),NOSPLIT,$0-12
++	MOV	$SYS_CLOSE, X8
++	ECALL
++	MOVW	X8, ret+8(FP)
++	RET
++
++//func exits(msg *byte)
++TEXT runtime·exits(SB),NOSPLIT,$0-8
++	MOV	$SYS_EXITS, X8
++	ECALL
++	RET
++
++//func segattach(attr int32, class *byte, va unsafe.Pointer, len uintptr) uintptr
++TEXT runtime·segattach(SB),NOSPLIT,$0-40
++	MOV	$SYS_SEGATTACH, X8
++	ECALL
++	MOV	X8, ret+32(FP)
++	RET
++
++//func segbrk(saddr, addr unsafe.Pointer) int32
++TEXT runtime·segbrk(SB),NOSPLIT,$0-20
++	MOV	$SYS_SEGBRK, X8
++	ECALL
++	MOVW	X8, ret+16(FP)
++	RET
++
++//func brk_(addr unsafe.Pointer) int32
++TEXT runtime·brk_(SB),NOSPLIT,$0-12
++	MOV	$SYS_BRK_, X8
++	ECALL
++	MOVW	X8, ret+8(FP)
++	RET
++
++//func sleep(ms int32) int32
++TEXT runtime·sleep(SB),NOSPLIT,$0-12
++	MOV	$SYS_SLEEP, X8
++	ECALL
++	MOVW	X8, ret+8(FP)
++	RET
++
++//func plan9_semacquire(addr *uint32, block int32) int32
++TEXT runtime·plan9_semacquire(SB),NOSPLIT,$0-20
++	MOV	$SYS_SEMACQUIRE, X8
++	ECALL
++	MOVW	X8, ret+16(FP)
++	RET
++
++//func plan9_tsemacquire(addr *uint32, ms int32) int32
++TEXT runtime·plan9_tsemacquire(SB),NOSPLIT,$0-20
++	MOV	$SYS_TSEMACQUIRE, X8
++	ECALL
++	MOVW	X8, ret+16(FP)
++	RET
++
++//func notify(fn unsafe.Pointer) int32
++TEXT runtime·notify(SB),NOSPLIT,$0-12
++	MOV	$SYS_NOTIFY, X8
++	ECALL
++	MOVW	X8, ret+8(FP)
++	RET
++
++//func noted(mode int32) int32
++TEXT runtime·noted(SB),NOSPLIT,$0-12
++	MOV	$SYS_NOTED, X8
++	ECALL
++	MOVW	X8, ret+8(FP)
++	RET
++
++//func plan9_semrelease(addr *uint32, count int32) int32
++TEXT runtime·plan9_semrelease(SB),NOSPLIT,$0-20
++	MOV	$SYS_SEMRELEASE, X8
++	ECALL
++	MOVW	X8, ret+16(FP)
++	RET
++
++//func rfork(flags int32) int32
++TEXT runtime·rfork(SB),NOSPLIT,$0-12
++	MOV	$SYS_RFORK, X8
++	ECALL
++	MOVW	X8, ret+8(FP)
++	RET
++
++//func seek(fd int32, offset int64, whence int32) int64
++// The kernel's seek takes a pointer to the result first.
++TEXT runtime·seek(SB),NOSPLIT,$32-32
++	MOV	$ret+24(FP), T0
++	MOVW	fd+0(FP), T1
++	MOV	offset+8(FP), T2
++	MOVW	whence+16(FP), T3
++	MOV	T0, 8(X2)
++	MOV	T1, 16(X2)
++	MOV	T2, 24(X2)
++	MOV	T3, 32(X2)
++	MOV	$SYS_SEEK, X8
++	ECALL
++	MOV	$-1, T0
++	BNE	X8, T0, done
++	MOV	X8, ret+24(FP)
++done:
++	RET
++
++//func dupfd(old, new int32) int32
++// The kernel reads new from the second 8-byte slot.
++TEXT runtime·dupfd(SB),NOSPLIT,$16-12
++	MOVW	old+0(FP), T0
++	MOVW	new+4(FP), T1
++	MOV	T0, 8(X2)
++	MOV	T1, 16(X2)
++	MOV	$SYS_DUP, X8
++	ECALL
++	MOVW	X8, ret+8(FP)
++	RET
++
++// func timesplit(u uint64) (sec int64, nsec int32)
++TEXT runtime·timesplit(SB),NOSPLIT,$0-20
++	MOV	u+0(FP), T0
++	MOV	$1000000000, T1
++	DIVU	T1, T0, T2		// T2 = u / 1e9
++	REMU	T1, T0, T3		// T3 = u % 1e9
++	MOV	T2, sec+8(FP)
++	MOVW	T3, nsec+16(FP)
++	RET
++
++//func tstart_plan9(newm *m)
++TEXT runtime·tstart_plan9(SB),NOSPLIT,$8-8
++	MOV	newm+0(FP), T1
++	MOV	m_g0(T1), g
++
++	// Layout new m scheduler stack on os stack.
++	MOV	X2, T0
++	MOV	T0, (g_stack+stack_hi)(g)
++	MOV	$(-64*1024), T2
++	ADD	T2, T0
++	MOV	T0, (g_stack+stack_lo)(g)
++	MOV	T0, g_stackguard0(g)
++	MOV	T0, g_stackguard1(g)
++
++	// Initialize procid from TOS struct.
++	MOV	_tos(SB), T0
++	MOVWU	64(T0), T0
++	MOV	T0, m_procid(T1)	// save pid as m->procid
++
++	CALL	runtime·mstart(SB)
++
++	// Exit the thread.
++	MOV	ZERO, 8(X2)
++	CALL	runtime·exits(SB)
++	JMP	0(PC)
++
++//func sigtramp(ureg, note unsafe.Pointer)
++// The kernel calls it with X8 (and A0) = ureg, the arguments at 8(X2)
++// and 16(X2) and RA = 0; g (X27) is the interrupted one, which the
++// kernel saved and restored like every user register. It never
++// returns: noted resumes the interrupted context.
++TEXT runtime·sigtramp(SB),NOSPLIT|NOFRAME,$0-16
++	// check that g and m exist
++	BEQZ	g, bad
++	MOV	g_m(g), T1
++	BEQZ	T1, bad
++
++	// save args
++	MOV	ureg+0(FP), T2
++	MOV	note+8(FP), T3
++
++	// change stack
++	MOV	m_gsignal(T1), T4
++	MOV	(g_stack+stack_hi)(T4), X2
++
++	// make room for the RA slot, args, retval and g
++	ADD	$-48, X2
++
++	// save g
++	MOV	g, 40(X2)
++
++	// sighandler(ureg, note, gp) on m->gsignal
++	MOV	T2, 8(X2)
++	MOV	T3, 16(X2)
++	MOV	g, 24(X2)
++	MOV	T4, g
++	CALL	runtime·sighandler(SB)
++	MOV	32(X2), T0	// retval
++
++	// restore g
++	MOV	40(X2), g
++
++	// call noted(T0)
++	MOV	T0, 8(X2)
++	CALL	runtime·noted(SB)
++	JMP	0(PC)
++bad:
++	// no g or m: a note before the runtime has them
++	MOV	note+8(FP), T0
++	MOV	T0, 8(X2)		// badnote's argument, over ureg's slot
++	CALL	runtime·badnote(SB)	// does not return
++	JMP	0(PC)
++
++//func sigpanictramp()
++// sighandler left the faulting function's RA in T0 and the faulting
++// pc in RA: push T0 as that function's saved RA, as signal_riscv64.go's
++// preparePanic does, and enter sigpanic.
++TEXT runtime·sigpanictramp(SB),NOSPLIT|NOFRAME,$0-0
++	ADD	$-8, X2
++	MOV	T0, 0(X2)
++	JMP	runtime·sigpanic<ABIInternal>(SB)
++
++//func setfpmasks()
++// Only used by the 64-bit runtime.
++TEXT runtime·setfpmasks(SB),NOSPLIT,$0
++	RET
++
++#define ERRMAX 128	/* from os_plan9.h */
++
++// func errstr() string
++// Only used by package syscall.
++// Grab error string due to a syscall made
++// in entersyscall mode, without going
++// through the allocator (issue 4994).
++// The result's slots are the system call's arguments (buf, len).
++// See ../syscall/asm_plan9_riscv64.s:/·Syscall/
++TEXT runtime·errstr(SB),NOSPLIT,$0-16
++	MOV	g_m(g), T0
++	MOV	(m_mOS+mOS_errstr)(T0), T1
++	MOV	T1, ret_base+0(FP)
++	MOV	$ERRMAX, T2
++	MOV	T2, ret_len+8(FP)
++	MOV	$SYS_ERRSTR, X8
++	ECALL
++	MOV	T1, T2
++loop:
++	MOVBU	0(T2), T0
++	BEQZ	T0, done
++	ADD	$1, T2
++	JMP	loop
++done:
++	SUB	T1, T2
++	MOV	T2, ret_len+8(FP)
++	RET
+diff --git a/src/runtime/tls_riscv64.s b/src/runtime/tls_riscv64.s
+index 2aeb89aa..393e49a2 100644
+--- a/src/runtime/tls_riscv64.s
++++ b/src/runtime/tls_riscv64.s
+@@ -7,6 +7,14 @@
+ #include "funcdata.h"
+ #include "textflag.h"
+ 
++#ifdef GOOS_plan9
++// Plan 9 has no TLS, and plan9/riscv64 no cgo: g is only ever in X27.
++TEXT runtime·save_g(SB),NOSPLIT|NOFRAME,$0-0
++	RET
++
++TEXT runtime·load_g(SB),NOSPLIT|NOFRAME,$0-0
++	RET
++#else
+ // If !iscgo, this is a no-op.
+ //
+ // NOTE: mcall() assumes this clobbers only X31 (REG_TMP).
+@@ -24,3 +32,4 @@ TEXT runtime·load_g(SB),NOSPLIT|NOFRAME,$0-0
+ 	RET
+ 
+ GLOBL runtime·tls_g(SB), TLSBSS, $8
++#endif // GOOS_plan9
+diff --git a/src/syscall/asm_plan9_riscv64.s b/src/syscall/asm_plan9_riscv64.s
+new file mode 100644
+index 00000000..892b9a6b
+--- /dev/null
++++ b/src/syscall/asm_plan9_riscv64.s
+@@ -0,0 +1,178 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "textflag.h"
++#include "funcdata.h"
++
++//
++// System call support for Plan 9 on riscv64 (9space): the number in X8, ECALL;
++// the kernel reads the arguments from 8(X2) on, one 8-byte slot each, and
++// returns the result in X8.
++//
++
++//func Syscall(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err string)
++//func Syscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err string)
++//func RawSyscall(trap, a1, a2, a3 uintptr) (r1, r2, err uintptr)
++//func RawSyscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr)
++
++#define SYS_ERRSTR 41	/* from zsysnum_plan9.go */
++#define SYS_SEEK 39	/* from zsysnum_plan9.go */
++
++// The frame of Syscall and Syscall6: the arguments at 8(X2) (six slots),
++// the error buffer at 64(X2) (ERRMAX, 128 bytes).
++
++TEXT	·Syscall(SB),NOSPLIT,$192-64
++	NO_LOCAL_POINTERS
++	CALL	runtime·entersyscall<ABIInternal>(SB)
++	MOV	a1+8(FP), X5
++	MOV	a2+16(FP), X6
++	MOV	a3+24(FP), X7
++	MOV	X5, 8(X2)
++	MOV	X6, 16(X2)
++	MOV	X7, 24(X2)
++	MOV	trap+0(FP), X8
++	ECALL
++	MOV	X8, r1+32(FP)
++	MOV	ZERO, r2+40(FP)
++	MOV	$-1, X9
++	BNE	X8, X9, ok3
++
++	ADD	$64, X2, X5
++	MOV	X5, 8(X2)
++	MOV	$128, X6
++	MOV	X6, 16(X2)
++	MOV	$SYS_ERRSTR, X8
++	ECALL
++	CALL	runtime·exitsyscall(SB) // call via ABI wrapper, ensuring ABIInternal fixed registers are set
++	ADD	$64, X2, X5
++	MOV	X5, 8(X2)
++	CALL	runtime·gostring(SB)
++	MOV	16(X2), X5
++	MOV	24(X2), X6
++	JMP	copyresult3
++
++ok3:
++	CALL	runtime·exitsyscall(SB) // call via ABI wrapper, ensuring ABIInternal fixed registers are set
++	MOV	$·emptystring(SB), X7
++	MOV	0(X7), X5
++	MOV	8(X7), X6
++
++copyresult3:
++	MOV	X5, err_base+48(FP)
++	MOV	X6, err_len+56(FP)
++	RET
++
++TEXT	·Syscall6(SB),NOSPLIT,$192-88
++	NO_LOCAL_POINTERS
++	CALL	runtime·entersyscall<ABIInternal>(SB)
++	MOV	a1+8(FP), X5
++	MOV	a2+16(FP), X6
++	MOV	a3+24(FP), X7
++	MOV	a4+32(FP), X28
++	MOV	a5+40(FP), X29
++	MOV	a6+48(FP), X30
++	MOV	X5, 8(X2)
++	MOV	X6, 16(X2)
++	MOV	X7, 24(X2)
++	MOV	X28, 32(X2)
++	MOV	X29, 40(X2)
++	MOV	X30, 48(X2)
++	MOV	trap+0(FP), X8
++	ECALL
++	MOV	X8, r1+56(FP)
++	MOV	ZERO, r2+64(FP)
++	MOV	$-1, X9
++	BNE	X8, X9, ok4
++
++	ADD	$64, X2, X5
++	MOV	X5, 8(X2)
++	MOV	$128, X6
++	MOV	X6, 16(X2)
++	MOV	$SYS_ERRSTR, X8
++	ECALL
++	CALL	runtime·exitsyscall(SB) // call via ABI wrapper, ensuring ABIInternal fixed registers are set
++	ADD	$64, X2, X5
++	MOV	X5, 8(X2)
++	CALL	runtime·gostring(SB)
++	MOV	16(X2), X5
++	MOV	24(X2), X6
++	JMP	copyresult4
++
++ok4:
++	CALL	runtime·exitsyscall(SB) // call via ABI wrapper, ensuring ABIInternal fixed registers are set
++	MOV	$·emptystring(SB), X7
++	MOV	0(X7), X5
++	MOV	8(X7), X6
++
++copyresult4:
++	MOV	X5, err_base+72(FP)
++	MOV	X6, err_len+80(FP)
++	RET
++
++TEXT ·RawSyscall(SB),NOSPLIT,$32-56
++	MOV	a1+8(FP), X5
++	MOV	a2+16(FP), X6
++	MOV	a3+24(FP), X7
++	MOV	X5, 8(X2)
++	MOV	X6, 16(X2)
++	MOV	X7, 24(X2)
++	MOV	trap+0(FP), X8
++	ECALL
++	MOV	X8, r1+32(FP)
++	MOV	X8, r2+40(FP)
++	MOV	X8, err+48(FP)
++	RET
++
++TEXT	·RawSyscall6(SB),NOSPLIT,$48-80
++	MOV	a1+8(FP), X5
++	MOV	a2+16(FP), X6
++	MOV	a3+24(FP), X7
++	MOV	a4+32(FP), X28
++	MOV	a5+40(FP), X29
++	MOV	a6+48(FP), X30
++	MOV	X5, 8(X2)
++	MOV	X6, 16(X2)
++	MOV	X7, 24(X2)
++	MOV	X28, 32(X2)
++	MOV	X29, 40(X2)
++	MOV	X30, 48(X2)
++	MOV	trap+0(FP), X8
++	ECALL
++	MOV	X8, r1+56(FP)
++	MOV	X8, r2+64(FP)
++	MOV	X8, err+72(FP)
++	RET
++
++//func seek(placeholder uintptr, fd int, offset int64, whence int) (newoffset int64, err string)
++// The kernel's seek takes a pointer to the result first (the placeholder's slot).
++TEXT ·seek(SB),NOSPLIT,$48-56
++	NO_LOCAL_POINTERS
++	MOV	$newoffset+32(FP), X8
++	MOV	fd+8(FP), X5
++	MOV	offset+16(FP), X6
++	MOV	whence+24(FP), X7
++	MOV	X8, 8(X2)
++	MOV	X5, 16(X2)
++	MOV	X6, 24(X2)
++	MOV	X7, 32(X2)
++	MOV	$SYS_SEEK, X8
++	ECALL
++	MOV	$-1, X9
++	BNE	X8, X9, ok6
++	MOV	X8, newoffset+32(FP)
++
++	CALL	syscall·errstr(SB)
++	MOV	8(X2), X5
++	MOV	16(X2), X6
++	JMP	copyresult6
++
++ok6:
++	MOV	$·emptystring(SB), X7
++	MOV	0(X7), X5
++	MOV	8(X7), X6
++
++copyresult6:
++	MOV	X5, err_base+40(FP)
++	MOV	X6, err_len+48(FP)
++	RET
+diff --git a/src/syscall/zsyscall_plan9_riscv64.go b/src/syscall/zsyscall_plan9_riscv64.go
+new file mode 100644
+index 00000000..e891117a
+--- /dev/null
++++ b/src/syscall/zsyscall_plan9_riscv64.go
+@@ -0,0 +1,284 @@
++// mksyscall.pl -l32 -plan9 -tags plan9,riscv64 syscall_plan9.go
++// Code generated by the command above; DO NOT EDIT.
++
++//go:build plan9 && riscv64
++
++package syscall
++
++import "unsafe"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func fd2path(fd int, buf []byte) (err error) {
++	var _p0 unsafe.Pointer
++	if len(buf) > 0 {
++		_p0 = unsafe.Pointer(&buf[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_FD2PATH, uintptr(fd), uintptr(_p0), uintptr(len(buf)))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func pipe(p *[2]int32) (err error) {
++	r0, _, e1 := Syscall(SYS_PIPE, uintptr(unsafe.Pointer(p)), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func await(s []byte) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(s) > 0 {
++		_p0 = unsafe.Pointer(&s[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_AWAIT, uintptr(_p0), uintptr(len(s)), 0)
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func open(path string, mode int) (fd int, err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_OPEN, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	fd = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func create(path string, mode int, perm uint32) (fd int, err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_CREATE, uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm))
++	fd = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func remove(path string) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_REMOVE, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func stat(path string, edir []byte) (n int, err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	var _p1 unsafe.Pointer
++	if len(edir) > 0 {
++		_p1 = unsafe.Pointer(&edir[0])
++	} else {
++		_p1 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_STAT, uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(edir)))
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func bind(name string, old string, flag int) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(name)
++	if err != nil {
++		return
++	}
++	var _p1 *byte
++	_p1, err = BytePtrFromString(old)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_BIND, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), uintptr(flag))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func mount(fd int, afd int, old string, flag int, aname string) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(old)
++	if err != nil {
++		return
++	}
++	var _p1 *byte
++	_p1, err = BytePtrFromString(aname)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall6(SYS_MOUNT, uintptr(fd), uintptr(afd), uintptr(unsafe.Pointer(_p0)), uintptr(flag), uintptr(unsafe.Pointer(_p1)), 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func wstat(path string, edir []byte) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	var _p1 unsafe.Pointer
++	if len(edir) > 0 {
++		_p1 = unsafe.Pointer(&edir[0])
++	} else {
++		_p1 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_WSTAT, uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(edir)))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func chdir(path string) (err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := Syscall(SYS_CHDIR, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Dup(oldfd int, newfd int) (fd int, err error) {
++	r0, _, e1 := Syscall(SYS_DUP, uintptr(oldfd), uintptr(newfd), 0)
++	fd = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Pread(fd int, p []byte, offset int64) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(p) > 0 {
++		_p0 = unsafe.Pointer(&p[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall6(SYS_PREAD, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), uintptr(offset>>32), 0)
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Pwrite(fd int, p []byte, offset int64) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(p) > 0 {
++		_p0 = unsafe.Pointer(&p[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall6(SYS_PWRITE, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), uintptr(offset>>32), 0)
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Close(fd int) (err error) {
++	r0, _, e1 := Syscall(SYS_CLOSE, uintptr(fd), 0, 0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Fstat(fd int, edir []byte) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(edir) > 0 {
++		_p0 = unsafe.Pointer(&edir[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_FSTAT, uintptr(fd), uintptr(_p0), uintptr(len(edir)))
++	n = int(r0)
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func Fwstat(fd int, edir []byte) (err error) {
++	var _p0 unsafe.Pointer
++	if len(edir) > 0 {
++		_p0 = unsafe.Pointer(&edir[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := Syscall(SYS_FWSTAT, uintptr(fd), uintptr(_p0), uintptr(len(edir)))
++	if int32(r0) == -1 {
++		err = e1
++	}
++	return
++}

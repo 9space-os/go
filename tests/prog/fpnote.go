@@ -38,6 +38,9 @@ func sums(seed float64) (n int, bad bool) {
 			return n, true
 		}
 		n++
+		// plan9 has no asynchronous preemption: let main post its notes
+		// (the sums are in FP registers within the inner loop)
+		runtime.Gosched()
 	}
 	return n, false
 }

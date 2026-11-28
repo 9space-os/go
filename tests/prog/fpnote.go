@@ -1,17 +1,20 @@
 // notes and floating point: goroutines compute with values that live in FP registers
 // while the process group gets notes (/proc/n/notepg, each Go proc takes them in the
 // runtime's handler); the interrupted FP state must come back with noted (the
-// kernel's fpunotify/fpunoted), so two sums computed alike stay equal. run.sh starts it
-// in a note group of its own (rfork n), so that the notes reach none but its procs
+// kernel's fpunotify/fpunoted), so two sums computed alike stay equal. It runs itself
+// again in a note group of its own (RFNOTEG from the child's first proc on), so that the
+// notes reach none but the child's procs (not the rc, not a pipe's other end)
 package main
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -47,6 +50,16 @@ func sums(seed float64) (n int, bad bool) {
 }
 
 func main() {
+	if os.Getenv("FPNOTE_CHILD") == "" {
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "FPNOTE_CHILD=1")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNOTEG}
+		if err := cmd.Run(); err != nil {
+			fmt.Println("FAIL fpnote:", err)
+		}
+		return
+	}
 	c := make(chan os.Signal, 64)
 	signal.Notify(c, os.Interrupt)
 	go func() {

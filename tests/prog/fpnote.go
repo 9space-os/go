@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -46,6 +47,11 @@ func sums(seed float64) (n int, bad bool) {
 }
 
 func main() {
+	// a note group of its own: the notes must not reach the rc that started it
+	if r, _, _ := syscall.RawSyscall(syscall.SYS_RFORK, syscall.RFNOTEG, 0, 0); int32(r) == -1 {
+		fmt.Println("FAIL fpnote: rfork(RFNOTEG)")
+		return
+	}
 	c := make(chan os.Signal, 64)
 	signal.Notify(c, os.Interrupt)
 	go func() {

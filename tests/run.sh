@@ -2,7 +2,7 @@
 # The programs of tests/prog, cross-built on the host for plan9/$objtype, run in the 9front
 # guest (tests/guest.sh), SMP processors (4). Each prints "ok <name>" and no
 # "FAIL <name>"; panic.go must die with a stack trace.
-# usage: [objtype=386|arm64] tests/run.sh
+# usage: [objtype=386|arm64|riscv64] tests/run.sh
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 A=${objtype:-amd64}

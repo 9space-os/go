@@ -1,0 +1,82 @@
+// notes and floating point: goroutines compute with values that live in FP registers
+// while the process group gets notes (/proc/n/notepg, each Go proc takes them in the
+// runtime's handler); the interrupted FP state must come back with noted (the
+// kernel's fpunotify/fpunoted), so two sums computed alike stay equal
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var stop atomic.Bool
+
+// two variables, so that the compiler cannot make a and b one value
+var gx, gy = 1.0000001, 1.0000001
+
+// sums keeps a and b in FP registers through the loop; any lost or
+// foreign FP register after a note makes them differ
+//
+//go:noinline
+func sums(seed float64) (n int, bad bool) {
+	a, b := seed, seed
+	x, y := gx, gy
+	for !stop.Load() {
+		for i := 0; i < 10000; i++ {
+			a = a*x + 0.5
+			b = b*y + 0.5
+			if a > 1e12 {
+				a, b = seed, seed
+			}
+		}
+		if a != b || x != y {
+			return n, true
+		}
+		n++
+	}
+	return n, false
+}
+
+func main() {
+	c := make(chan os.Signal, 64)
+	signal.Notify(c, os.Interrupt)
+	go func() {
+		for range c {
+		}
+	}()
+	procs := runtime.GOMAXPROCS(0)
+	var wg sync.WaitGroup
+	var failed atomic.Bool
+	for p := 0; p < procs; p++ {
+		wg.Add(1)
+		go func(p int) {
+			defer wg.Done()
+			if _, bad := sums(float64(p) + 0.25); bad {
+				failed.Store(true)
+			}
+		}(p)
+	}
+	f, err := os.OpenFile(fmt.Sprintf("/proc/%d/notepg", os.Getpid()), os.O_WRONLY, 0)
+	if err != nil {
+		fmt.Println("FAIL fpnote", err)
+		return
+	}
+	notes := 0
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); notes++ {
+		f.Write([]byte("interrupt"))
+		time.Sleep(2 * time.Millisecond)
+	}
+	f.Close()
+	stop.Store(true)
+	wg.Wait()
+	if failed.Load() {
+		fmt.Println("FAIL fpnote: FP registers changed across a note")
+		return
+	}
+	fmt.Println("ok fpnote", notes, "notes")
+}

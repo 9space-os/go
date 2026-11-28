@@ -51,6 +51,10 @@ if [ $nd -gt 0 ]; then
 			-device virtio-blk-pci,drive=ext4,disable-legacy=on)
 		dev=/dev/sdG0/data
 	}
+	# riscv64 (virt, -kernel): virtio 1.0 only too; with no u-boot FAT disk this one is
+	# the first controller's, sdF0
+	[ "${objtype:-amd64}" != riscv64 ] || disk=(-drive "file=$IMG,format=raw,if=none,id=ext4,cache=unsafe"
+		-device virtio-blk-pci,drive=ext4,disable-legacy=on)
 	# ext4srv keeps writes in its cache: sync at the end (KEEPDISK reads the image)
 	set -- "ext4srv -S -n disk; mount -c /srv/disk /n/disk $dev; bind -c /n/disk/work /tmp" \
 		"${binds[@]}" "$@" "echo sync >> /srv/disk.cmd; sleep 2"

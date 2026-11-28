@@ -12,7 +12,7 @@
 # The commands are linked anew here with -trimpath, -s -w and runtime.defaultGOROOT=/$objtype/go:
 # go finds its tree with no $GOROOT, also when run as /bin/go (bind -b /$objtype/go/bin /bin).
 # Needs scripts/build.sh first (the host toolchain in go/bin).
-# usage: [objtype=386|arm64] scripts/install.sh [outdir]   (default out/$objtype)
+# usage: [objtype=386|arm64|riscv64] scripts/install.sh [outdir]   (default out/$objtype)
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 A=${objtype:-amd64}

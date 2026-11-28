@@ -2,7 +2,7 @@
 # The installed toolchain (scripts/install.sh, out/$objtype) in the 9front guest, on an ext4
 # disk at /$objtype/go: go version, go run, go build, gofmt, go vet, and go test for a few
 # std packages (PKGS). The first go command compiles std in the guest (minutes).
-# usage: [objtype=386|arm64] [PKGS='...'] tests/toolchain.sh
+# usage: [objtype=386|arm64|riscv64] [PKGS='...'] tests/toolchain.sh
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 A=${objtype:-amd64}

@@ -3,7 +3,11 @@
 // runtime's handler); the interrupted FP state must come back with noted (the
 // kernel's fpunotify/fpunoted), so two sums computed alike stay equal. It runs itself
 // again in a note group of its own (RFNOTEG from the child's first proc on), so that the
-// notes reach none but the child's procs (not the rc, not a pipe's other end)
+// notes reach none but the child's procs (not the rc, not a pipe's other end).
+// The child runs with GOMAXPROCS=1: with several procs computing while the notes
+// arrive, Go's plan9 runtime fails on every arch (NOTES.md, 2026-11-28: a lost
+// wakeup, pread of /dev/bintime -1, a silent end); FPNOTE_STRESS=1 (tests/stress.sh)
+// keeps GOMAXPROCS as it is, to show that
 package main
 
 import (
@@ -53,6 +57,9 @@ func main() {
 	if os.Getenv("FPNOTE_CHILD") == "" {
 		cmd := exec.Command(os.Args[0])
 		cmd.Env = append(os.Environ(), "FPNOTE_CHILD=1")
+		if os.Getenv("FPNOTE_STRESS") == "" {
+			cmd.Env = append(cmd.Env, "GOMAXPROCS=1")
+		}
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{Rfork: syscall.RFNOTEG}
 		if err := cmd.Run(); err != nil {
@@ -95,5 +102,5 @@ func main() {
 		fmt.Println("FAIL fpnote: FP registers changed across a note")
 		return
 	}
-	fmt.Println("ok fpnote", notes, "notes")
+	fmt.Println("ok fpnote", notes, "notes,", procs, "procs")
 }

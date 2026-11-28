@@ -218,3 +218,43 @@ Only the OS layer is new, after plan9/arm64 (go 0d667c4b, a3d5e489, 00e8c94c; pa
   BOOTKERNEL=<copy of riscv64/9virt.bin> PLAN9=../../tree-riscv objtype=riscv64 SMP=1 tests/run.sh`
   (ask the other agents first: the host is shared).
 - **Result** (tree-riscv b50ad9636's 9virt.bin, one hart): tests/run.sh 12/12.
+- **Tests at 4 harts** (later): tests/run.sh 13/13 (sysargs: dup and create with adjacent ints;
+  parallel: speedup 2.6 on 4 harts). Native toolchain (tests/toolchain.sh, 1 hart, 2 GB):
+  18/18: go version, run, build, gofmt, vet, `go test -short` of errors, strings, strconv,
+  bytes, sort, unicode/utf8, fmt, path/filepath, os, os/exec, time, sync, net.
+  tools/mcp's scripts/guest-test.sh on riscv64 (2 harts): all 22 checks.
+
+## 2026-11-28: open, every plan9 arch: Go's runtime under a storm of notes on several procs
+Found with tests/prog/fpnote.go, kept as **tests/stress.sh** (`FPNOTE_STRESS=1`: GOMAXPROCS as
+the processors; fpnote runs itself again with `SysProcAttr{Rfork: RFNOTEG}` and posts
+"interrupt" to its own `/proc/n/notepg` every 2 ms for 3 s, which reaches every proc of the
+program). run.sh runs fpnote with GOMAXPROCS=1, where it passes and guards what it was written
+for (the FP registers of the interrupted code across notes); its summary names stress.sh.
+Seen on **riscv64** (virt, 4 harts, 1 GB) and **amd64** (instance ~/9space-3, 4 CPUs, the 11-27
+kernel, 10 runs: runs 2 and 4 hung, run 3 died, 1 and 5-10 ended silently), so it is not the
+riscv64 port: a candidate for upstream Go's plan9 port, or the kernel's port code.
+- **A lost wakeup**: the run hangs with every proc of the program in Semacquire, none in
+  Tsemacquire or Sleep, while main sleeps in time.Sleep (amd64 ps: 467, 472-476; riscv64: six
+  procs, the same picture). Also without FP code: cache/go-riscv64/btime/btime.go (preads of
+  /dev/bintime on locked threads while the notes arrive) hung once in two runs at the 2 ms rate.
+  Kernel semacquire/tsemacquire are 9front's port code (an interrupted waiter passes the wakeup
+  on); Go's semasleep retries an interrupted untimed semacquire and takes an interrupted timed
+  one as a timeout. Not found.
+- **`fatal error: cannot read /dev/bintime`**: nanotime's pread returned -1 (seen on amd64 and
+  riscv64, the latter at 256 MB). Not "interrupted" in the plain sense: btime.go's 6.3 million
+  preads with notes at 2 ms and 20 ms all returned 32 bytes. The errstr of the runtime's failing
+  read is still unknown (readtime is nosplit: printing errstr there overflows the nosplit limit).
+- **Silent ends**: explained, by design. The child dies of its own "interrupt"
+  (`exit status: fpnote 526: interrupt`) although it has `signal.Notify`: Go's plan9 note queue
+  holds 64 (sigqueue_plan9.go qsize); when sendNote cannot queue, sighandler takes the default
+  action (_SigKill, os3_plan9.go). A note to notepg is one entry per proc.
+- **Who is exposed**: programs that get many notes on several procs. Ordinary programs see a
+  note rarely (interrupt, hangup, alarm). 9front-mcp is not: an rc command runs in its own note
+  group (`RFNOTEG|RFNAMEG`, proc_plan9.go) and a timeout writes one "kill" to that group's
+  notepg, never to the server; guest-test.sh's rc-timeout check takes exactly that path (2 CPUs,
+  passed, the checks after it too).
+- Pitfalls on the way (tests, not Go): `rfork n` in rc is the name space, the note group is
+  `rfork s`; with `rfork s` around a pipeline the pipe's other end is in the group too;
+  `rfork(RFNOTEG)` inside a Go program moves only the calling proc (the runtime's others stay).
+  f00ded3's message says fpnote passes at one hart: that was true of the earlier version; the
+  re-exec version passed at GOMAXPROCS=1 in run.sh at 4 harts (13/13).

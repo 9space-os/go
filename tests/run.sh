@@ -46,5 +46,5 @@ for p in "${progs[@]}"; do
 	! grep -q "^FAIL $n" <<<"$log" || ok=0
 	if [ $ok = 1 ]; then pass=$((pass+1)); echo "PASS $n"; else fail=$((fail+1)); echo "FAIL $n"; fi
 done
-echo "$A: $pass/$((pass+fail)) passed"
+echo "$A: $pass/$((pass+fail)) passed (not here: tests/stress.sh, fpnote's notes on several procs: known to fail on every plan9 arch, NOTES.md)"
 [ $fail = 0 ]

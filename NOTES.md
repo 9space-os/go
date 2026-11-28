@@ -172,3 +172,36 @@ Found with `../9front-mcp` (MCP server that starts rc commands); both places are
 - **Exit message**: `Waitmsg.Msg` kept the kernel's `%q` (`'rc 123: it''s'`, only `''` became ""). Now the message itself like libc's wait (tokenize), `ExitError.Error()` = `exit status: rc 123: it's`. **Deliberately different from upstream**: its `TestExitStatus` expected the quotes (adapted). Every Go program built with this Go sees the message without quotes; code that unquotes itself stays correct as long as it lets unquoted messages through. With a new Go release the patch has to come along. `cmd/vendor/golang.org/x/sys/plan9` still has the same place (vendored, used only by cmd).
 - **Not fixed, already like this before**: after `syscall.Exec` the remaining procs of the Go program keep running (Semacquire, forever) and keep inherited fds open — a parent reading from a pipe sees no EOF. Exec replaces only the calling proc; the others would have to be ended beforehand.
 - `tests/prog/rcenv.go` (run.sh starts it from an rc with a function, a list and a deleted function): child rc via os/exec and syscall.Exec, env from Go, exit message with a quote in it, success = "". amd64 11/11.
+
+## 2026-11-28: plan9/riscv64 (9space's riscv64 kernel, branch riscv)
+Only the OS layer is new, after plan9/arm64 (go 0d667c4b, a3d5e489, 00e8c94c; patches 0007-0009).
+- **Kernel interface** (tree-riscv `sys/src/9/riscv64`): system call number in X8, `ECALL`, result
+  in X8; every other user register comes back (strap/noteret save all of x1-x31). The arguments
+  start at 8(X2), **in jc's layout, not one 8-byte slot each** as on amd64/arm64: `ARG` in
+  `riscv64/dat.h` reads types of up to 4 bytes from 4 bytes and 8-aligns wider ones. That is a Go
+  function's argument layout, so the runtime's stubs are frameless and pass `arg+0(FP)` as is
+  (seek builds its own frame for the result pointer). Package syscall's `Syscall` has a slot per
+  argument: adjacent ints (dup, create, mount) share one, by `int32pair`
+  (`syscall_plan9_riscv64.go`, the identity on the other arches) in exec_plan9.go and by hand in
+  `zsyscall_plan9_riscv64.go` (and x/sys's). First attempt with 8-byte slots: dupfd's new read
+  as 0, `dup(3, 0)` replaced stdin, `cannot read /dev/bintime` in schedinit; then the exec'd
+  child's fds were wrong (files.go: `echo: write error`).
+- Start (execregs in trap.c): Tos in X8, argc at 0(X2), argv after it. Tos.pid at 64.
+- g only in X27 (`tls_riscv64.s`: no TLS on plan9, no cgo). Notes: ureg in X8 and at 8(X2),
+  the note at 16(X2), RA = 0; sigtramp/sigpanictramp as arm64's (the faulting function's RA
+  goes through T0). FP registers of the interrupted code survive notes (`tests/prog/fpnote.go`).
+- cputicks stays Go's `RDTIME`: the kernel sets scounteren 7 (on the VisionFive 2's U74 rdtime
+  traps to OpenSBI: slow but right). nanotime is /dev/bintime as on every plan9 arch.
+- **Linker**: Y_MAGIC a.out (the kernel's AOUT_MAGIC, no HDR_MAGIC): 32-byte header, text at
+  UTZERO+32 = 0x1020, data on the next page. debug/plan9obj, cmd/go and cmd/internal/objfile
+  (objdump, nm; arm64's was missing there too) know the magic. The riscv64 userland is gcc ELF;
+  Go stays a.out as on the other arches.
+- `heapSegBase` 64 GB (sv39: 256 GB user space), for a later cgo.
+- tests/guest.sh: the ext4 disk on riscv64 virt is a virtio 1.0 device, sdF0 (no u-boot FAT disk
+  with `-kernel`).
+- **Guest outside cache/cli**: the tree's boot-cli.sh takes `CLI_DIR`, `UFS_PORT`, `SRC9_PORT`
+  and `BOOTKERNEL` from the environment; riscv64 virt with `-kernel` needs no ISO or disk image:
+  `CLI_DIR=$PWD/../../cache/go-riscv64/cli UFS_PORT=5740 SRC9_PORT=5741
+  BOOTKERNEL=<copy of riscv64/9virt.bin> PLAN9=../../tree-riscv objtype=riscv64 SMP=1 tests/run.sh`
+  (ask the other agents first: the host is shared).
+- **Result** (tree-riscv b50ad9636's 9virt.bin, one hart): tests/run.sh 12/12.

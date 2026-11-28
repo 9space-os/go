@@ -186,6 +186,19 @@ Only the OS layer is new, after plan9/arm64 (go 0d667c4b, a3d5e489, 00e8c94c; pa
   `zsyscall_plan9_riscv64.go` (and x/sys's). First attempt with 8-byte slots: dupfd's new read
   as 0, `dup(3, 0)` replaced stdin, `cannot read /dev/bintime` in schedinit; then the exec'd
   child's fds were wrong (files.go: `echo: write error`).
+- **The layout rule, and what it means for Go code** (kept for now: 9space-3e and 9space-83,
+  2026-11-28; word slots like amd64/arm64 would be a planned ABI change of kernel, libc, APE and
+  Go together). The kernel reads the arguments from 8(X2) on in order: a type of up to 4 bytes
+  (int, ulong, uint) takes 4 bytes, a wider one (pointer, vlong) starts at the next multiple of 8
+  and takes 8. The runtime's stubs need nothing (Go's frame is laid out the same); package
+  syscall's and x/sys/plan9's `Syscall`/`RawSyscall` take one uintptr per slot, so two adjacent
+  ints go into one: `int32pair(a, b)` gives `uint32(a) | uint32(b)<<32, 0` on riscv64 (exec_plan9.go;
+  zsyscall_plan9_riscv64.go of both packages for dup, create and mount, the only calls with
+  adjacent ints). **Warning for raw `syscall.Syscall` users on plan9/riscv64**: a call written
+  as `Syscall(SYS_DUP, old, new, 0)` works on amd64/arm64 and silently passes new = 0 here (the
+  kernel reads the upper half of old's slot); pack adjacent ints as int32pair does, as 386 users
+  split a vlong into two. `tests/prog/sysargs.go` checks dup and create by their effect (mount is
+  not covered: it needs a 9P server).
 - Start (execregs in trap.c): Tos in X8, argc at 0(X2), argv after it. Tos.pid at 64.
 - g only in X27 (`tls_riscv64.s`: no TLS on plan9, no cgo). Notes: ureg in X8 and at 8(X2),
   the note at 16(X2), RA = 0; sigtramp/sigpanictramp as arm64's (the faulting function's RA

@@ -35,10 +35,14 @@ for(i in $runs){
 	if not
 		echo stress \$i \`{grep -h 'ok fpnote|FAIL|fatal' /tmp/fp.\$i | sed 1q} .
 }
+# procs that outlived their program (an exit note the kernel dropped)
+sleep 2
+echo stress left \`{ps | grep -c fpnote}
 EOR
 log=$(objtype=$A SMP=${SMP:-4} MEM=${MEM:-1024} GUEST_TIMEOUT=$((60*${RUNS:-10}+300)) \
 	"$TOP/tests/guest.sh" "$B/fpnote" "$B/stress.rc" -- "rc /tests/stress.rc" 2>&1 | tee /dev/stderr)
 grep -q '^init: starting' <<<"$log" || { echo "$(basename "$0"): the guest did not boot" >&2; exit 1; }
 ok=$(grep -c '^stress [0-9]* ok fpnote' <<<"$log" || true)
-echo "$A stress: $ok/${RUNS:-10} runs passed (known to fail on every plan9 arch: NOTES.md)"
-[ "$ok" = "${RUNS:-10}" ]
+left=$(grep -ao 'stress left [0-9]*' <<<"$log" | awk '{print $3}')
+echo "$A stress: $ok/${RUNS:-10} runs passed, ${left:-?} procs left over"
+[ "$ok" = "${RUNS:-10}" ] && [ "$left" = 0 ]

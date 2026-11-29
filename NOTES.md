@@ -293,12 +293,16 @@ riscv64 port: a candidate for upstream Go's plan9 port, or the kernel's port cod
   range", a garbled exit message; on amd64 probably the fault at pc 0 and the "Killed"). After:
   40 runs without corruption. A candidate for upstream (its 512 is too small for every 9front
   kernel).
-- **Open: lost exit notes** (2 of 20 runs hang, and a proc of an earlier, passed run was still
-  there in Semacquire): goexitsall sends "go: exit" to the other procs as a note; the kernel
+- **With 0010-0013** (as committed): riscv64 (4 harts) run.sh 13/13, stress.sh 20/20 once and
+  18/20 once (one "Killed", one hang, one proc left over); amd64 instance (4 CPUs) all of
+  run.sh's programs, stress 20/20 with no proc left over. So a few percent remain open.
+- **Open: lost exit notes?** goexitsall sends "go: exit" to the other procs as a note; the kernel
   drops a note when NNOTE (5) are pending and the write fails ("note not posted"), which
-  goexitsall ignored. A fix (post again while the proc is there, a ctl "kill" after a second) is
-  in cache/go-riscv64/pending/os_plan9.go, built for every plan9 arch, not yet run (no guest
-  during 9space-16's kencc runs).
+  goexitsall ignores; a proc of an earlier, passed run was once seen still in Semacquire.
+  A fix that posted again while the proc was there and killed it by ctl after a second
+  (cache/go-riscv64/pending/os_plan9.go) made it worse on riscv64: 17/20, 4 procs left over,
+  one "Killed" and two garbled exit messages, not seen without it. Not committed; the cause of
+  the remaining few percent is not known. stress.sh now counts the procs left over.
 
 ## 2026-11-29: native Go on the VisionFive 2 (riscv64 hardware)
 The board from its SD card (gefs, tree-riscv 12df263d8, 4 harts U74; the distribution's

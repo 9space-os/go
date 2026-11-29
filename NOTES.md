@@ -347,3 +347,8 @@ goexitsall and the note handler:
   this.
 - Effect: tests/run.sh can hang in fpnote, independent of 34c0687a (the arm64 link fix, whose run.sh
   otherwise passed up to fpnote in the same run).
+- With go c8fffc03 (0010-0015), amd64 instance ~/9space-3 (4 CPUs), one run of run.sh's programs:
+  all ok (fpnote 866 notes, parallel speedup 3.0, sysargs, panic, rcenv; no hang this time). riscv64
+  run.sh at 4 harts with 34c0687a: all ok up to fpnote, then the exit hang above. Next step for the
+  open mechanism 2: whether the "go: exit" note reaches m0's queue at all (a counter in sigtramp, no
+  prints in the handler; or the kernel's view of m0's pending notes).

@@ -297,5 +297,14 @@ riscv64 port: a candidate for upstream Go's plan9 port, or the kernel's port cod
   there in Semacquire): goexitsall sends "go: exit" to the other procs as a note; the kernel
   drops a note when NNOTE (5) are pending and the write fails ("note not posted"), which
   goexitsall ignored. A fix (post again while the proc is there, a ctl "kill" after a second) is
-  in cache/go-riscv64/pending/exitproc.diff, built for every plan9 arch, not yet run (no guest
+  in cache/go-riscv64/pending/os_plan9.go, built for every plan9 arch, not yet run (no guest
   during 9space-16's kencc runs).
+
+## 2026-11-29: native Go on the VisionFive 2 (riscv64 hardware)
+The board from its SD card (gefs, tree-riscv 12df263d8, 4 harts U74; the distribution's
+/riscv64/go from out/riscv64 of 04:44), reached through its 9front-mcp (riscv64, this port):
+go version `go1.27.3 plan9/riscv64`; hello: go build 1.6 s (std partly cached), runs;
+tools/mcp from its source: go build 111 s (6.9 MB), go vet 43 s; `go build -a` of hello (all
+of std anew) 61 s. The first native Go on riscv64 hardware. A long job through MCP's rc needs a
+note group of its own (`@{rfork s; ...} </dev/null >log >[2=1] &`): a call's timeout kills its
+group, background jobs included.

@@ -303,6 +303,17 @@ riscv64 port: a candidate for upstream Go's plan9 port, or the kernel's port cod
   (cache/go-riscv64/pending/os_plan9.go) made it worse on riscv64: 17/20, 4 procs left over,
   one "Killed" and two garbled exit messages, not seen without it. Not committed; the cause of
   the remaining few percent is not known. stress.sh now counts the procs left over.
+- **Where a leftover proc waits** (2026-11-29, riscv64 4 harts, tree-riscv 0eed13daf's 9virt
+  with its ELF; cache/go-riscv64/kst: kdump.go reads /proc/n/status, regs, kregs): after a
+  passed run (`ok fpnote`, the parent gone) one proc of the child stayed, in Semacquire, its
+  pcs unchanged over 3 s: user `runtime.plan9_semacquire` from `runtime.semasleep`
+  (os_plan9.go:510, the untimed wait of an idle M), kernel `sched`/`procswitch` (proc.c:169,
+  157). So **in the kernel, on its M's semaphore, without a pending note** (one would have woken
+  it: procinterrupt): goexitsall's "go: exit" never reached it, dropped at NNOTE or never sent
+  to that proc. Not in a Go loop or lock. The kernel stack itself was not read (kdump's ReadAt
+  takes the kernel address as a negative offset: a pread with the uvlong offset next time).
+  Next step, not taken: which of the two (the write's status in goexitsall, logged), then a fix
+  that does not delay the exiting proc.
 
 ## 2026-11-29: native Go on the VisionFive 2 (riscv64 hardware)
 The board from its SD card (gefs, tree-riscv 12df263d8, 4 harts U74; the distribution's

@@ -323,3 +323,27 @@ tools/mcp from its source: go build 111 s (6.9 MB), go vet 43 s; `go build -a` o
 of std anew) 61 s. The first native Go on riscv64 hardware. A long job through MCP's rc needs a
 note group of its own (`@{rfork s; ...} </dev/null >log >[2=1] &`): a call's timeout kills its
 group, background jobs included.
+
+## 2026-11-29 (afternoon): the exit hang, two mechanisms (open; nothing committed)
+Still seen with go 34c0687a (all of 0010-0014): run.sh at 4 harts can hang after fpnote prints
+"ok" (the parent in Await), about 1 run in 5 under tests/prog/fpnote.go even with GOMAXPROCS=1 in the
+child. Reproduced with cache/go-riscv64/kst/exithang.rc and kdump; debug builds (not kept) logged
+goexitsall and the note handler:
+- **Mechanism 1, found**: goexitsall posts "go: exit" once per proc. Opening /proc/N/note takes the
+  target's debug lock with eqlock, which fails with "interrupted" when the lock is busy and the
+  caller has a note pending: under the note storm the post to the child's m0 failed (logged: post to
+  m0 -> -1) and m0 slept on in semasleep; the parent waited for it. My first exit fix had treated a
+  failed open as "proc gone", which is why it did not help. A bounded retry (100 × 1 ms) is in
+  cache/go-riscv64/pending/os_plan9.exitnote-retry.go: with it no post failed in the logged runs.
+- **Mechanism 2, open**: even so, a run hung: the posts to the other procs were taken (their
+  handlers logged "go: exit" and they exited), the post to m0 did not fail, but m0's handler never ran;
+  m0 stayed in semasleep on its own stack (not inside a handler). The kernel's path (procinterrupt
+  wakes a Semacquire sleep; sleep checks notepending first) is right by reading (9space-3e). Not yet
+  known whether the note reaches m0's queue at all. Next step: read m0's pending notes (a debug
+  counter in sigtramp, or the kernel's view), and whether m0's semasleep loop retries the
+  semacquire without the kernel delivering the note.
+- A debugging trap: a print inside the note handler takes the runtime's print lock; a proc then
+  spun for 35 s in unlock2Wake on its gsignal stack. Do not print from the handler when debugging
+  this.
+- Effect: tests/run.sh can hang in fpnote, independent of 34c0687a (the arm64 link fix, whose run.sh
+  otherwise passed up to fpnote in the same run).

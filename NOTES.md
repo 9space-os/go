@@ -333,8 +333,8 @@ goexitsall and the note handler:
   target's debug lock with eqlock, which fails with "interrupted" when the lock is busy and the
   caller has a note pending: under the note storm the post to the child's m0 failed (logged: post to
   m0 -> -1) and m0 slept on in semasleep; the parent waited for it. My first exit fix had treated a
-  failed open as "proc gone", which is why it did not help. A bounded retry (100 × 1 ms) is in
-  cache/go-riscv64/pending/os_plan9.exitnote-retry.go: with it no post failed in the logged runs.
+  failed open as "proc gone", which is why it did not help. A bounded retry (100 × 1 ms) is
+  committed (go c8fffc03, patch 0015): with it no post failed in the logged runs.
 - **Mechanism 2, open**: even so, a run hung: the posts to the other procs were taken (their
   handlers logged "go: exit" and they exited), the post to m0 did not fail, but m0's handler never ran;
   m0 stayed in semasleep on its own stack (not inside a handler). The kernel's path (procinterrupt

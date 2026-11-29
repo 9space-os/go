@@ -1,7 +1,7 @@
 From 00e8c94c348d00b36b1a4277e14581fc9d665c1b Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sat, 28 Nov 2026 15:07:10 +0100
-Subject: [PATCH 09/14] plan9/riscv64: system call arguments as the kernel
+Subject: [PATCH 09/15] plan9/riscv64: system call arguments as the kernel
  reads them (jc's layout)
 
 9space's riscv64 kernel does not read one 8-byte slot per argument as

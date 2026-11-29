@@ -1,7 +1,7 @@
 From fc6614c2c36c512e52c5b5a3d7aadcf28efdc051 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 19:02:46 +0100
-Subject: [PATCH 02/14] os, net tests on 9front: TestOpenError takes 9front's
+Subject: [PATCH 02/15] os, net tests on 9front: TestOpenError takes 9front's
  form of errors (the kernel puts the name after the error: "file does not
  exist: '/x'"); TestIPv6WriteMsgUDPAddrPortTargetAddrIPVersion skipped on
  plan9 (WriteMsgUDP not supported; it ran only with ::1 configured)

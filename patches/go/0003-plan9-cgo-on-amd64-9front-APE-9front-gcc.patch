@@ -1,7 +1,7 @@
 From c0c7107b6c935413309f57ce8d5f001efb71e1c6 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 22:04:29 +0100
-Subject: [PATCH 03/14] plan9: cgo on amd64 (9front, APE, 9front-gcc)
+Subject: [PATCH 03/15] plan9: cgo on amd64 (9front, APE, 9front-gcc)
 
 - cgo on plan9/amd64 (cmd/dist, internal/platform); it always links
   externally: cmd/link writes an ELF object when it links externally

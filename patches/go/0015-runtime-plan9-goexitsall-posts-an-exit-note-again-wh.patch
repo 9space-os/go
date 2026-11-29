@@ -1,0 +1,62 @@
+From c8fffc03a30c0fbbea01ec48c9dcd5f9983c37fd Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 29 Nov 2026 15:37:19 +0100
+Subject: [PATCH 15/15] runtime: plan9: goexitsall posts an exit note again
+ when posting fails
+
+goexitsall posted 'go: exit' to each other proc once. Under a stream of
+notes the post can fail for a while: opening /proc/N/note takes the
+target's debug lock with eqlock, which fails with 'interrupted' when the
+lock is busy and the poster has a note pending; writing it fails while
+NNOTE notes are pending for the target. A debug log showed the post to
+the child's first proc fail (-1) while that proc slept on in semasleep and
+the parent waiting for it hung. Now each post is retried up to 100 times,
+1 ms apart; a proc that is gone fails every time and costs 100 ms.
+
+A second mechanism remains open (NOTES): a post taken, the first proc's
+handler never run.
+
+Run: riscv64 virt, 4 harts, cache/go-riscv64/kst/exithang.rc with a
+logging build: no failed post after the retry (before: the post to m0
+-1); a hang of the second kind remained. Linked for plan9/386, amd64,
+arm64, riscv64.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/runtime/os_plan9.go | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/src/runtime/os_plan9.go b/src/runtime/os_plan9.go
+index 2a6e4bcf..06e472b2 100644
+--- a/src/runtime/os_plan9.go
++++ b/src/runtime/os_plan9.go
+@@ -420,12 +420,28 @@ func goexitsall(status *byte) {
+ 	pid := getpid()
+ 	for mp := (*m)(atomic.Loadp(unsafe.Pointer(&allm))); mp != nil; mp = mp.alllink {
+ 		if mp.procid != 0 && mp.procid != pid {
+-			postnote(mp.procid, buf[:])
++			exitnote(mp.procid, buf[:])
+ 		}
+ 	}
+ 	getg().m.locks--
+ }
+ 
++// exitnote posts the exit note to the proc pid, again if posting fails:
++// it fails for a while under a stream of notes, as any system call may be
++// interrupted while a note is pending: opening /proc/pid/note takes an
++// interruptible lock on the proc (devproc's eqlock), and writing it fails
++// while NNOTE notes are pending for the proc. Once was not enough: the
++// first proc kept sleeping on its semaphore, and the parent waiting for it
++// hung. A proc that is gone fails every time: give up after about 100 ms.
++func exitnote(pid uint64, msg []byte) {
++	for try := 0; try < 100; try++ {
++		if postnote(pid, msg) == 0 {
++			return
++		}
++		usleep(1000)
++	}
++}
++
+ var procdir = []byte("/proc/")
+ var notefile = []byte("/note\x00")
+ 

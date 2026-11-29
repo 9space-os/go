@@ -1,0 +1,271 @@
+From 3c3b01283199579fc30e61677fad8001fecbea9e Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 29 Nov 2026 04:44:07 +0100
+Subject: [PATCH 10/11] runtime: plan9: the note handler takes no lock (a lost
+ wakeup under a storm of notes)
+
+sendNote, called by sighandler on the gsignal stack of whichever M the
+kernel interrupted, took noteQueue.lock and sig.lock, which signal_recv's
+goroutine holds in pop and while it parks. Runtime locks are not
+reentrant: a note on the M holding one made its handler wait for its own
+M forever, and every later note on the other Ms (sysmon's too) queued
+behind it: the program hung with all procs in Semacquire. Found with a
+note group of several busy procs getting an interrupt every 2 ms
+(toolchain/go tests/stress.sh), on amd64 and riscv64 alike: every plan9
+arch, upstream's code.
+
+Now the queue is lock-free (many writers, one reader: atomic indices
+and a ready flag per slot) and signal_recv is woken by sigqueue.go's
+atomic state machine (sigIdle, sigReceiving, sigSending), with its
+delivering count for signalWaitUntilIdle.
+
+Run: stress.sh RUNS=10 on riscv64 (4 harts) and amd64 (instance, 4
+CPUs): no hang (before: hangs in 2 of 10 on amd64, often on riscv64);
+riscv64 run.sh 13/13 at 4 harts; std builds for plan9/386, amd64, arm64.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/runtime/sigqueue_plan9.go | 174 ++++++++++++++++++++++------------
+ 1 file changed, 115 insertions(+), 59 deletions(-)
+
+diff --git a/src/runtime/sigqueue_plan9.go b/src/runtime/sigqueue_plan9.go
+index 9ed6fb58..cdd839ed 100644
+--- a/src/runtime/sigqueue_plan9.go
++++ b/src/runtime/sigqueue_plan9.go
+@@ -6,90 +6,128 @@
+ 
+ package runtime
+ 
+-import _ "unsafe"
++import (
++	"internal/runtime/atomic"
++	_ "unsafe"
++)
+ 
+ const qsize = 64
+ 
++// The note handler (sighandler, on the gsignal stack of whichever M the
++// kernel interrupted) must not take a lock: the M it interrupted may hold
++// it (signal_recv's goroutine in its pop, or while it parks), and runtime
++// locks are not reentrant, so the handler would wait for its own M forever,
++// and every later note on the other Ms (sysmon's too) would queue behind
++// it. A storm of notes to a program's note group found that on every plan9
++// arch: all procs in Semacquire. So the queue is lock-free (many writers,
++// one reader) and signal_recv is woken as sigqueue.go's sigsend does it,
++// by an atomic state.
+ var sig struct {
+ 	q     noteQueue
+ 	inuse bool
+ 
+-	lock     mutex
+-	note     note
+-	sleeping bool
++	note       note
++	state      atomic.Uint32 // sigIdle, sigReceiving or sigSending (sigqueue.go)
++	delivering atomic.Uint32 // sendNote calls in progress
+ }
+ 
++const (
++	sigIdle = iota
++	sigReceiving
++	sigSending
++)
++
+ type noteData struct {
+-	s [_ERRMAX]byte
+-	n int // n bytes of s are valid
++	s    [_ERRMAX]byte
++	n    int           // n bytes of s are valid
++	full atomic.Uint32 // 1: written, not yet read
+ }
+ 
++// noteQueue: wi counts the slots writers have taken, ri the slots the
++// reader has emptied; a writer takes slot wi%qsize only while wi-ri < qsize,
++// so the slot's earlier note has been read.
+ type noteQueue struct {
+-	lock mutex
+ 	data [qsize]noteData
+-	ri   int
+-	wi   int
+-	full bool
++	wi   atomic.Uint32
++	ri   atomic.Uint32
+ }
+ 
+-// It is not allowed to allocate memory in the signal handler.
++// push is called by the note handler: no locks, no allocation.
++//
++//go:nosplit
++//go:nowritebarrierrec
+ func (q *noteQueue) push(item *byte) bool {
+-	lock(&q.lock)
+-	if q.full {
+-		unlock(&q.lock)
+-		return false
+-	}
+-	s := gostringnocopy(item)
+-	copy(q.data[q.wi].s[:], s)
+-	q.data[q.wi].n = len(s)
+-	q.wi++
+-	if q.wi == qsize {
+-		q.wi = 0
+-	}
+-	if q.wi == q.ri {
+-		q.full = true
++	for {
++		w := q.wi.Load()
++		if w-q.ri.Load() >= qsize {
++			return false
++		}
++		if q.wi.CompareAndSwap(w, w+1) {
++			d := &q.data[w%qsize]
++			s := gostringnocopy(item)
++			d.n = copy(d.s[:], s)
++			d.full.Store(1)
++			return true
++		}
+ 	}
+-	unlock(&q.lock)
+-	return true
+ }
+ 
++// pop is called by signal_recv only. A slot taken but not yet written is
++// empty for now: its writer's sendNote wakes the reader after it.
+ func (q *noteQueue) pop() string {
+-	lock(&q.lock)
+-	q.full = false
+-	if q.ri == q.wi {
+-		unlock(&q.lock)
++	r := q.ri.Load()
++	d := &q.data[r%qsize]
++	if d.full.Load() == 0 {
+ 		return ""
+ 	}
+-	note := &q.data[q.ri]
+-	item := string(note.s[:note.n])
+-	q.ri++
+-	if q.ri == qsize {
+-		q.ri = 0
+-	}
+-	unlock(&q.lock)
++	item := string(d.s[:d.n])
++	d.full.Store(0)
++	q.ri.Store(r + 1)
+ 	return item
+ }
+ 
+ // Called from sighandler to send a signal back out of the signal handling thread.
+ // Reports whether the signal was sent. If not, the caller typically crashes the program.
++//
++//go:nosplit
++//go:nowritebarrierrec
+ func sendNote(s *byte) bool {
+ 	if !sig.inuse {
+ 		return false
+ 	}
++	sig.delivering.Add(1)
++	ok := sendNote1(s)
++	sig.delivering.Add(-1)
++	return ok
++}
+ 
++//go:nosplit
++//go:nowritebarrierrec
++func sendNote1(s *byte) bool {
+ 	// Add signal to outgoing queue.
+ 	if !sig.q.push(s) {
+ 		return false
+ 	}
+ 
+-	lock(&sig.lock)
+-	if sig.sleeping {
+-		sig.sleeping = false
+-		notewakeup(&sig.note)
++	// Notify receiver that queue has new item.
++	for {
++		switch sig.state.Load() {
++		default:
++			throw("sendNote: inconsistent state")
++		case sigIdle:
++			if sig.state.CompareAndSwap(sigIdle, sigSending) {
++				return true
++			}
++		case sigSending:
++			// notification already pending
++			return true
++		case sigReceiving:
++			if sig.state.CompareAndSwap(sigReceiving, sigIdle) {
++				notewakeup(&sig.note)
++				return true
++			}
++		}
+ 	}
+-	unlock(&sig.lock)
+-
+-	return true
+ }
+ 
+ // Called to receive the next queued signal.
+@@ -98,16 +136,28 @@ func sendNote(s *byte) bool {
+ //go:linkname signal_recv os/signal.signal_recv
+ func signal_recv() string {
+ 	for {
+-		note := sig.q.pop()
+-		if note != "" {
++		if note := sig.q.pop(); note != "" {
+ 			return note
+ 		}
+ 
+-		lock(&sig.lock)
+-		sig.sleeping = true
+-		noteclear(&sig.note)
+-		unlock(&sig.lock)
+-		notetsleepg(&sig.note, -1)
++		// Wait for a sendNote.
++	Wait:
++		for {
++			switch sig.state.Load() {
++			default:
++				throw("signal_recv: inconsistent state")
++			case sigIdle:
++				if sig.state.CompareAndSwap(sigIdle, sigReceiving) {
++					notetsleepg(&sig.note, -1)
++					noteclear(&sig.note)
++					break Wait
++				}
++			case sigSending:
++				if sig.state.CompareAndSwap(sigSending, sigIdle) {
++					break Wait
++				}
++			}
++		}
+ 	}
+ }
+ 
+@@ -121,13 +171,19 @@ func signal_recv() string {
+ //
+ //go:linkname signalWaitUntilIdle os/signal.signalWaitUntilIdle
+ func signalWaitUntilIdle() {
+-	for {
+-		lock(&sig.lock)
+-		sleeping := sig.sleeping
+-		unlock(&sig.lock)
+-		if sleeping {
+-			return
+-		}
++	// Although the signals we care about have been removed from
++	// sig.wanted, it is possible that another thread has received
++	// a signal, has read from sig.wanted, is now updating sig.mask,
++	// and has not yet woken up the processor thread. We need to wait
++	// until all current signal deliveries have completed.
++	for sig.delivering.Load() != 0 {
++		Gosched()
++	}
++
++	// Although WaitUntilIdle seems like the right name for this
++	// function, the state we are looking for is sigReceiving, not
++	// sigIdle. The sigIdle state is really more like sigProcessing.
++	for sig.state.Load() != sigReceiving {
+ 		Gosched()
+ 	}
+ }

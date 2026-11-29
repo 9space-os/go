@@ -258,3 +258,27 @@ riscv64 port: a candidate for upstream Go's plan9 port, or the kernel's port cod
   `rfork(RFNOTEG)` inside a Go program moves only the calling proc (the runtime's others stay).
   f00ded3's message says fpnote passes at one hart: that was true of the earlier version; the
   re-exec version passed at GOMAXPROCS=1 in run.sh at 4 harts (13/13).
+
+## 2026-11-29: the note storm, two causes fixed (go 3c3b0128, f03e1558; patches 0010-0011)
+- **The lost wakeup was a lock in the note handler.** sendNote (sighandler, on the gsignal
+  stack of the interrupted M) took noteQueue.lock and sig.lock, which signal_recv's goroutine
+  holds in pop and while it parks; runtime locks are not reentrant, so a note on the M holding
+  one waited for its own M forever, and every later note's handler (sysmon's too) queued behind
+  it. Shown by `GODEBUG=schedtrace,scheddetail` in the child: sysmon wrote one trace (0 ms) and
+  none after; main went on until the handler of its own proc blocked. Now the queue is lock-free
+  (many writers, one reader) and signal_recv is woken by sigqueue.go's atomic state machine.
+- **`cannot read /dev/bintime` was an interrupted read.** A riscv64 debug build printed the
+  errstr: `pread r=-1 fd=18 err=interrupted`. A system call comes back "interrupted" while a
+  note is pending (the buffer is on the stack: a page the kernel's copy faults in waits
+  interruptibly; btime.go's reused heap buffer never failed). readtime reads again, up to 100
+  times (errstr does not fit the nosplit chain on every arch).
+- **After both** (stress.sh RUNS=10): riscv64 4 harts and amd64 (instance ~/9space-3, 4 CPUs):
+  no hang, no bintime failure. run.sh at 4 harts 13/13 (parallel speedup 3.5).
+- **Still open, by design**: every run ends with the child dead of its own interrupt
+  (`exit status: fpnote 254: interrupt`): Go's plan9 note queue (64) overflows and sendNote's
+  caller takes the default action, as upstream intends ("If not, the caller typically crashes
+  the program"). POSIX Go instead coalesces a pending signal (a bit per signal). On amd64 one run
+  each ended `Killed` and `sys: trap: fault read addr=0x0 pc=0x0`: probably after-effects of a
+  member dying (the kernel ends the rest of the memory image), not separated from the overflow
+  yet. Coalescing identical pending notes would be the plan9 analogue; a change of upstream's
+  semantics, so not made without a decision.

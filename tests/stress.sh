@@ -1,10 +1,11 @@
 #!/bin/bash
-# Known failures, kept to show them (NOTES.md, 2026-11-28): fpnote.go with GOMAXPROCS as
-# the guest's processors (FPNOTE_STRESS=1) while notes arrive on all of its procs. Go's
-# plan9 runtime fails on every arch (amd64 and riscv64 seen): runs that hang with all
-# procs in Semacquire, 'cannot read /dev/bintime' (pread -1), runs that end with no
-# output. Each run gets 40 s; a hang is reported with ps and killed. Not part of
-# run.sh's count. Exit status 0 only if every run passed.
+# fpnote.go with GOMAXPROCS as the guest's processors (FPNOTE_STRESS=1) while notes
+# arrive on all of its procs (NOTES.md, 2026-11-28/29). Fixed: the hangs (the note handler
+# took a lock) and 'cannot read /dev/bintime' (an interrupted read). Still failing, on
+# every plan9 arch: the child dies of its own interrupt when Go's note queue (64) is full
+# (Go's design: the default action), with after-effects seen on amd64 (Killed, a fault at
+# pc 0). Each run gets 40 s; a hang is reported with ps and killed. Not part of run.sh's
+# count. Exit status 0 only if every run passed.
 # usage: [objtype=amd64|386|arm64|riscv64] [SMP=4] [RUNS=10] tests/stress.sh
 set -e
 TOP=$(cd "$(dirname "$0")/.." && pwd)

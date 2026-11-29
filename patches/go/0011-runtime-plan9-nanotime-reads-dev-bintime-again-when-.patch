@@ -1,0 +1,52 @@
+From f03e15587c74578b253441141902cf6e90d0ce6d Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 29 Nov 2026 04:44:07 +0100
+Subject: [PATCH 11/11] runtime: plan9: nanotime reads /dev/bintime again when
+ interrupted
+
+A system call comes back -1 "interrupted" while a note is pending: here
+the pread of /dev/bintime onto the stack (a page the kernel's copy faults
+in waits interruptibly). readtime took any failure as fatal: 'fatal
+error: cannot read /dev/bintime' under a storm of notes (errstr printed
+by a debug build on riscv64: "interrupted", fd 18). The note is taken on
+the way out, so the next read succeeds; a real failure fails every time:
+retry up to 100 times (errstr cannot be read in this nosplit chain on all
+arches).
+
+Run: stress.sh RUNS=10 on riscv64 and amd64: no bintime failure (before:
+5 of 10 on riscv64 once the hangs were gone).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/runtime/os_plan9.go | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/src/runtime/os_plan9.go b/src/runtime/os_plan9.go
+index 0a28b68e..8b8a2de7 100644
+--- a/src/runtime/os_plan9.go
++++ b/src/runtime/os_plan9.go
+@@ -598,9 +598,21 @@ func readtime(t *uint64, min, n int) int {
+ 		fatal("/dev/bintime not opened")
+ 	}
+ 	const uint64size = 8
+-	r := pread(bintimeFD, unsafe.Pointer(t), int32(n*uint64size), 0)
+-	if int(r) < min*uint64size {
+-		fatal("cannot read /dev/bintime")
++	// A system call comes back "interrupted" while a note is pending (here a
++	// page of the stack that t is on, faulted in by the kernel's copy, waits
++	// interruptibly): the note is taken on the way out, so read again. A real
++	// failure fails every time. Found by a storm of notes on several procs
++	// (2026-11-28, every plan9 arch); errstr cannot be read in this nosplit
++	// chain on all arches, hence the bound instead of a test for "interrupted".
++	var r int32
++	for try := 0; ; try++ {
++		r = pread(bintimeFD, unsafe.Pointer(t), int32(n*uint64size), 0)
++		if int(r) >= min*uint64size {
++			break
++		}
++		if try == 100 {
++			fatal("cannot read /dev/bintime")
++		}
+ 	}
+ 	return int(r) / uint64size
+ }

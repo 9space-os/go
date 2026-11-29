@@ -1,0 +1,44 @@
+From 26173c97a94ff557fb3c6274044bcdbd360064e7 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 29 Nov 2026 04:58:50 +0100
+Subject: [PATCH 13/13] runtime: plan9: stackSystem 1024, the kernels' note
+ frame is larger than 512
+
+notify() in 9front's kernels writes the note frame below the interrupted
+SP: 256 bytes kept 'to preserve context', the Ureg, ERRMAX and three
+words, 16-aligned: about 640 bytes on amd64, 690 on arm64, 730 on
+9space's riscv64. stackSystem, the room Go keeps below each goroutine's
+stack for that, was 512: a note landing on a goroutine near the bottom
+of its stack overwrote up to ~200 bytes below it (another stack, the
+heap). The guard (stackGuard) is the runtime's only (the compiler and
+linker use stackNosplit); the smallest stack stays 4 KB.
+
+Run: stress.sh on riscv64 (4 harts), 40 runs: no corruption (before:
+2 in 10, 'unsafe.Slice: len out of range' and a garbled exit message;
+on amd64 a fault at pc 0 and one 'Killed' in 10 are probably the same).
+Not yet run: run.sh, amd64 with this change. 2 of 20 runs still hang
+(a lost exit note: next).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/runtime/stack.go | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/runtime/stack.go b/src/runtime/stack.go
+index 83809006..f46d6070 100644
+--- a/src/runtime/stack.go
++++ b/src/runtime/stack.go
+@@ -72,7 +72,12 @@ const (
+ 	// to each stack below the usual guard area for OS-specific
+ 	// purposes like signal handling. Used on Windows, Plan 9,
+ 	// and iOS because they do not use a separate stack.
+-	stackSystem = goos.IsWindows*4096 + goos.IsPlan9*512 + goos.IsIos*goarch.IsArm64*1024
++	// Plan 9: the kernel's notify writes the note frame below the
++	// interrupted SP: 256 bytes it keeps "to preserve context", the Ureg,
++	// ERRMAX and three words, 16-aligned: about 640 bytes on amd64, 690 on
++	// arm64 and 730 on riscv64. 512 let a note on a goroutine near the
++	// bottom of its stack overwrite the memory below the stack.
++	stackSystem = goos.IsWindows*4096 + goos.IsPlan9*1024 + goos.IsIos*goarch.IsArm64*1024
+ 
+ 	// The minimum size of stack used by Go code
+ 	stackMin = 2048

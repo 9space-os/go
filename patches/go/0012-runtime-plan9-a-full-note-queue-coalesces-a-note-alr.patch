@@ -1,0 +1,89 @@
+From 7a1dc9044d01068566ea8a9e1ece3b592a230c15 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 29 Nov 2026 04:58:48 +0100
+Subject: [PATCH 12/13] runtime: plan9: a full note queue coalesces a note
+ already pending (9space: a change of upstream's semantics)
+
+When the queue (64) is full, sendNote failed and sighandler took the
+default action: the program died of a note it had asked to be told of
+(signal.Notify): under a stream of notes to a note group of several
+procs every run of tests/stress.sh died so ('exit status: fpnote 254:
+interrupt'). Now a note equal to one still pending in the queue is
+taken as that one again, as a POSIX signal already pending is, and as
+the kernel drops a user note when NNOTE are pending. Only when the queue
+is full, only identical notes, never a 'sys:' note (traps, faults and
+the kernel's notes are delivered or kill as before). Upstream kills;
+this is a deliberate difference (decision by 9space-3e, 2026-11-29).
+
+Run: stress.sh RUNS=10 on riscv64 (4 harts): 8/10 (before: 0/10, every
+run the queue's kill); the two failures were memory corruption
+('unsafe.Slice: len out of range', a garbled exit message), the next
+commit's. std builds for plan9/386, amd64, arm64, riscv64.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/runtime/sigqueue_plan9.go | 37 ++++++++++++++++++++++++++++++++++-
+ 1 file changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/src/runtime/sigqueue_plan9.go b/src/runtime/sigqueue_plan9.go
+index cdd839ed..16bb2025 100644
+--- a/src/runtime/sigqueue_plan9.go
++++ b/src/runtime/sigqueue_plan9.go
+@@ -8,6 +8,7 @@ package runtime
+ 
+ import (
+ 	"internal/runtime/atomic"
++	"internal/stringslite"
+ 	_ "unsafe"
+ )
+ 
+@@ -72,6 +73,33 @@ func (q *noteQueue) push(item *byte) bool {
+ 	}
+ }
+ 
++// pending reports whether a note equal to s is in the queue, not yet read.
++// The reader empties a slot before a writer can take it again, so a slot
++// whose index the reader has not passed holds the note that was written.
++//
++//go:nosplit
++//go:nowritebarrierrec
++func (q *noteQueue) pending(s string) bool {
++	w := q.wi.Load()
++	for i := q.ri.Load(); i != w; i++ {
++		d := &q.data[i%qsize]
++		if d.full.Load() == 0 || d.n != len(s) {
++			continue
++		}
++		eq := true
++		for j := 0; j < len(s); j++ {
++			if d.s[j] != s[j] {
++				eq = false
++				break
++			}
++		}
++		if eq && d.full.Load() == 1 && int32(i-q.ri.Load()) >= 0 {
++			return true
++		}
++	}
++	return false
++}
++
+ // pop is called by signal_recv only. A slot taken but not yet written is
+ // empty for now: its writer's sendNote wakes the reader after it.
+ func (q *noteQueue) pop() string {
+@@ -106,7 +134,14 @@ func sendNote(s *byte) bool {
+ func sendNote1(s *byte) bool {
+ 	// Add signal to outgoing queue.
+ 	if !sig.q.push(s) {
+-		return false
++		// 9space: the queue is full. A note equal to one still pending is
++		// that one again: coalesced, as a POSIX signal already pending is
++		// (and as the kernel drops a user note when NNOTE are pending),
++		// instead of the default action that upstream's caller takes, which
++		// kills the program. Never a "sys:" note (a trap, a fault, the
++		// kernel's own): those are delivered or kill as before.
++		n := gostringnocopy(s)
++		return !stringslite.HasPrefix(n, "sys:") && sig.q.pending(n)
+ 	}
+ 
+ 	// Notify receiver that queue has new item.

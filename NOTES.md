@@ -282,3 +282,20 @@ riscv64 port: a candidate for upstream Go's plan9 port, or the kernel's port cod
   member dying (the kernel ends the rest of the memory image), not separated from the overflow
   yet. Coalescing identical pending notes would be the plan9 analogue; a change of upstream's
   semantics, so not made without a decision.
+- **Coalescing on a full queue** (go 7a1dc904, patch 0012; **a change of upstream's semantics**,
+  decided by 9space-3e): when the queue is full, a note equal to one still pending counts as that
+  one again (as a pending POSIX signal; the kernel too drops a user note when NNOTE are pending);
+  only identical notes, never "sys:". stress.sh riscv64: 8/10 (before 0/10).
+- **stackSystem 1024 on plan9** (go 26173c97, patch 0013): notify() writes the note frame below the
+  interrupted SP: 256 + Ureg + ERRMAX + 3 words, 16-aligned, about 640 bytes on amd64, 690 on
+  arm64, 730 on riscv64; Go kept 512 below each goroutine's stack. A note near the bottom of a
+  stack overwrote up to ~200 bytes below it: the corruption seen ("unsafe.Slice: len out of
+  range", a garbled exit message; on amd64 probably the fault at pc 0 and the "Killed"). After:
+  40 runs without corruption. A candidate for upstream (its 512 is too small for every 9front
+  kernel).
+- **Open: lost exit notes** (2 of 20 runs hang, and a proc of an earlier, passed run was still
+  there in Semacquire): goexitsall sends "go: exit" to the other procs as a note; the kernel
+  drops a note when NNOTE (5) are pending and the write fails ("note not posted"), which
+  goexitsall ignored. A fix (post again while the proc is there, a ctl "kill" after a second) is
+  in cache/go-riscv64/pending/exitproc.diff, built for every plan9 arch, not yet run (no guest
+  during 9space-16's kencc runs).

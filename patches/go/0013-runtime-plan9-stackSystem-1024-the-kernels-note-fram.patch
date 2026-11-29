@@ -1,7 +1,7 @@
 From 26173c97a94ff557fb3c6274044bcdbd360064e7 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:58:50 +0100
-Subject: [PATCH 13/13] runtime: plan9: stackSystem 1024, the kernels' note
+Subject: [PATCH 13/14] runtime: plan9: stackSystem 1024, the kernels' note
  frame is larger than 512
 
 notify() in 9front's kernels writes the note frame below the interrupted

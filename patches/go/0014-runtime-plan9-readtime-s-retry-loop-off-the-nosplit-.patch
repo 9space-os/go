@@ -1,0 +1,84 @@
+From 34c0687a0ec86e90777583ddeb36576f7a0bcd4a Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Sun, 29 Nov 2026 14:04:49 +0100
+Subject: [PATCH 14/14] runtime: plan9: readtime's retry loop off the nosplit
+ chain (plan9/arm64 links again)
+
+f03e1558 put the retry loop for an interrupted read of /dev/bintime into
+readtime, whose frame lies on the nosplit chain syscall.Syscall ->
+entersyscall -> ... -> nanotime1 -> readtime -> fatal -> fatalthrow ->
+systemstack; on arm64 the larger frame went over the linker's limit
+('syscall.Syscall: nosplit stack over 792 byte limit', 8 bytes; found by
+9space-16's suite building sys/src/cmd/build for plan9/arm64). Not
+stackSystem (26173c97): an arm64 link with stackSystem 1024 and the old
+readtime works, one with 512 and the loop fails; stackSystem enters the
+runtime's stackGuard only, the linker's limit is StackNosplit.
+Now the loop is preadtime, nosplit and noinline, calling pread only;
+readtime has its old shape (one call, fatal on -1), so the chain through
+fatal is as deep as before f03e1558.
+
+Run: scripts/build.sh (std and cmd installed, so linked) for plan9/386,
+amd64, arm64, riscv64; the host toolchain anew (make.bash); the tree's
+sys/src/cmd/build for plan9/386, amd64, arm64, riscv64 and linux/amd64.
+Not yet run: run.sh in a guest (no guest window during 9space-16's suite).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/runtime/os_plan9.go | 40 +++++++++++++++++++++++++---------------
+ 1 file changed, 25 insertions(+), 15 deletions(-)
+
+diff --git a/src/runtime/os_plan9.go b/src/runtime/os_plan9.go
+index 8b8a2de7..2a6e4bcf 100644
+--- a/src/runtime/os_plan9.go
++++ b/src/runtime/os_plan9.go
+@@ -598,25 +598,35 @@ func readtime(t *uint64, min, n int) int {
+ 		fatal("/dev/bintime not opened")
+ 	}
+ 	const uint64size = 8
+-	// A system call comes back "interrupted" while a note is pending (here a
+-	// page of the stack that t is on, faulted in by the kernel's copy, waits
+-	// interruptibly): the note is taken on the way out, so read again. A real
+-	// failure fails every time. Found by a storm of notes on several procs
+-	// (2026-11-28, every plan9 arch); errstr cannot be read in this nosplit
+-	// chain on all arches, hence the bound instead of a test for "interrupted".
+-	var r int32
+-	for try := 0; ; try++ {
+-		r = pread(bintimeFD, unsafe.Pointer(t), int32(n*uint64size), 0)
+-		if int(r) >= min*uint64size {
+-			break
+-		}
+-		if try == 100 {
+-			fatal("cannot read /dev/bintime")
+-		}
++	r := preadtime(t, int32(n*uint64size), int32(min*uint64size))
++	if r < 0 {
++		fatal("cannot read /dev/bintime")
+ 	}
+ 	return int(r) / uint64size
+ }
+ 
++// preadtime reads size bytes of /dev/bintime to t, at least need, or
++// returns -1. A system call comes back "interrupted" while a note is pending
++// (here a page of the stack that t is on, faulted in by the kernel's copy,
++// waits interruptibly): the note is taken on the way out, so read again; a
++// real failure fails every time. Found by a storm of notes on several procs
++// (2026-11-28, every plan9 arch); errstr cannot be read in this nosplit
++// chain on all arches, hence the bound instead of a test for "interrupted".
++// A function of its own: the loop stays out of readtime's frame, which the
++// nosplit chain from syscall.Syscall through fatal runs over (arm64 has
++// 8 bytes to spare there).
++//
++//go:nosplit
++//go:noinline
++func preadtime(t *uint64, size, need int32) int32 {
++	for try := 0; try < 100; try++ {
++		if r := pread(bintimeFD, unsafe.Pointer(t), size, 0); r >= need {
++			return r
++		}
++	}
++	return -1
++}
++
+ // timesplit returns u/1e9, u%1e9
+ func timesplit(u uint64) (sec int64, nsec int32)
+ 

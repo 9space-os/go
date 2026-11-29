@@ -1,7 +1,7 @@
 From 3c3b01283199579fc30e61677fad8001fecbea9e Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:44:07 +0100
-Subject: [PATCH 10/13] runtime: plan9: the note handler takes no lock (a lost
+Subject: [PATCH 10/14] runtime: plan9: the note handler takes no lock (a lost
  wakeup under a storm of notes)
 
 sendNote, called by sighandler on the gsignal stack of whichever M the

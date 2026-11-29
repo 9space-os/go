@@ -1,7 +1,7 @@
 From 73d77995618202742c355224ff0a820cf3ddf4d3 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 22:33:08 +0100
-Subject: [PATCH 04/13] plan9: cgo on 386 (main for APE's start in
+Subject: [PATCH 04/14] plan9: cgo on 386 (main for APE's start in
  rt0_plan9_386.s; the heap segment at 0x70000000: the break and the runtime
  about 1.7 GB each, a 386 segment has at most 1984 MB)
 

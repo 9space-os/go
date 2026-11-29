@@ -1,7 +1,7 @@
 From f03e15587c74578b253441141902cf6e90d0ce6d Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:44:07 +0100
-Subject: [PATCH 11/13] runtime: plan9: nanotime reads /dev/bintime again when
+Subject: [PATCH 11/14] runtime: plan9: nanotime reads /dev/bintime again when
  interrupted
 
 A system call comes back -1 "interrupted" while a note is pending: here

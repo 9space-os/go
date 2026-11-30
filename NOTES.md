@@ -352,3 +352,17 @@ goexitsall and the note handler:
   run.sh at 4 harts with 34c0687a: all ok up to fpnote, then the exit hang above. Next step for the
   open mechanism 2: whether the "go: exit" note reaches m0's queue at all (a counter in sigtramp, no
   prints in the handler; or the kernel's view of m0's pending notes).
+
+## 2026-11-30: the exit hang's mechanism 2 found: a riscv64 kernel bug, no Go change
+The note did reach m0. With the kernel's view of each proc's notes (cache/go-riscv64/kst/notedump.go:
+/proc/n/proc, the Proc struct, offsets by gdb from the 9virt ELF), a hang at 4 harts (run 2 of the
+loop cache/go-riscv64/extra/tests/hang.rc) showed two procs in Semacquire with nnote 3
+("interrupt", "interrupt", "go: exit "), notepending 0, notified 0. So the notes were queued, but
+the kernel no longer counted them as pending, and sleep() looks only at notepending.
+Cause: riscv64's syscall() (tree, branch riscv, sys/src/9/riscv64/trap.c) returned right after
+noted without checking up->nnote, unlike pc64 and arm64. While a handler runs, popnote clears
+notepending at each system call and holds user notes back, and after noted nobody delivered them.
+Fixed on riscv: the check runs after noted as after any call. With it, fpnote ran 80 times
+without a hang (before: a hang in run 2, about 1 in 5 earlier), with no procs left over; the
+tree's boot and guest suites pass; tests/run.sh for riscv64 13/13 three times at 4 harts. Patch 0015 (the exit note
+retried) stays: it covers mechanism 1, a different failure.

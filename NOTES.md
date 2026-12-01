@@ -366,3 +366,9 @@ Fixed on riscv: the check runs after noted as after any call. With it, fpnote ra
 without a hang (before: a hang in run 2, about 1 in 5 earlier), with no procs left over; the
 tree's boot and guest suites pass; tests/run.sh for riscv64 13/13 three times at 4 harts. Patch 0015 (the exit note
 retried) stays: it covers mechanism 1, a different failure.
+
+## 2026-12-01: go1.27.4
+The release archive (signature and go.dev's sha256 checked) as a new commit on `release`, tagged
+go1.27.4; `plan9` rebased onto it with `git rebase --onto go1.27.4 go1.27.3 plan9`: the 15
+patches applied without conflict (scripts/patches.sh rewrote only their index lines). Built and
+installed for amd64, 386, arm64 and riscv64.

@@ -1,4 +1,4 @@
-From 73d77995618202742c355224ff0a820cf3ddf4d3 Mon Sep 17 00:00:00 2001
+From ee9fee57cef0b955ebefac2adcaa62597e5d4646 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 22:33:08 +0100
 Subject: [PATCH 04/15] plan9: cgo on 386 (main for APE's start in

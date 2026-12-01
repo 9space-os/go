@@ -1,4 +1,4 @@
-From 4935356157f8be485a9c84bcbbe7150a67ca5551 Mon Sep 17 00:00:00 2001
+From 789138ce6e664b28f12200f8266352a8530999a3 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 23:14:04 +0100
 Subject: [PATCH 05/15] plan9: cgo on arm64; notes and exit with threads of C's
@@ -51,10 +51,10 @@ index edd74b9f..e1029af8 100644
  	"windows/386":     true,
  	"windows/amd64":   true,
 diff --git a/src/cmd/go/internal/work/exec.go b/src/cmd/go/internal/work/exec.go
-index 3ed01c0f..19917b70 100644
+index a1647e56..ba82a73f 100644
 --- a/src/cmd/go/internal/work/exec.go
 +++ b/src/cmd/go/internal/work/exec.go
-@@ -2163,6 +2163,7 @@ var objectMagic = [][]byte{
+@@ -2169,6 +2169,7 @@ var objectMagic = [][]byte{
  	{0x00, 0x00, 0x01, 0xEB},                  // Plan 9 i386
  	{0x00, 0x00, 0x8a, 0x97},                  // Plan 9 amd64
  	{0x00, 0x00, 0x06, 0x47},                  // Plan 9 arm

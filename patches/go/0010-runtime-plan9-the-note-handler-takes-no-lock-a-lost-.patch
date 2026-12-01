@@ -1,4 +1,4 @@
-From 3c3b01283199579fc30e61677fad8001fecbea9e Mon Sep 17 00:00:00 2001
+From 41277ee82d147fc83444c31f7bc6121691ace5cf Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:44:07 +0100
 Subject: [PATCH 10/15] runtime: plan9: the note handler takes no lock (a lost

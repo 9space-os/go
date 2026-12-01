@@ -17,7 +17,7 @@ if [ "${HOST:-1}" = 1 ] || [ ! -x "$TOP/go/bin/go" ]; then
 	made=1
 fi
 G=$TOP/go/bin/go
-# a cache of its own, emptied whenever make.bash ran: for a release VERSION (go1.27.3)
+# a cache of its own, emptied whenever make.bash ran: for a release VERSION (go1.27.4)
 # cmd/go knows the compiler by its version only, so objects of the old compiler and
 # assembler would be taken (references to symbols the port renamed)
 export GOCACHE=$TOP/build/gocache

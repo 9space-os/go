@@ -1,4 +1,4 @@
-From 26173c97a94ff557fb3c6274044bcdbd360064e7 Mon Sep 17 00:00:00 2001
+From bf9f426b912878b8ccb75fda9b0c7b11bd405888 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:58:50 +0100
 Subject: [PATCH 13/15] runtime: plan9: stackSystem 1024, the kernels' note

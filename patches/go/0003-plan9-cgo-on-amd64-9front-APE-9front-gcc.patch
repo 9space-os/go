@@ -1,4 +1,4 @@
-From c0c7107b6c935413309f57ce8d5f001efb71e1c6 Mon Sep 17 00:00:00 2001
+From ef221f8e5d9924d693a275a30e4962a76500ccdb Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 22:04:29 +0100
 Subject: [PATCH 03/15] plan9: cgo on amd64 (9front, APE, 9front-gcc)
@@ -70,10 +70,10 @@ index cc45644b..b128ff6c 100644
  	"plan9/arm64":     false,
  	"solaris/amd64":   true,
 diff --git a/src/cmd/internal/obj/x86/asm6.go b/src/cmd/internal/obj/x86/asm6.go
-index 89b64f4e..1e4bfad8 100644
+index 64617303..aab2d809 100644
 --- a/src/cmd/internal/obj/x86/asm6.go
 +++ b/src/cmd/internal/obj/x86/asm6.go
-@@ -2273,7 +2273,11 @@ func instinit(ctxt *obj.Link) {
+@@ -2272,7 +2272,11 @@ func instinit(ctxt *obj.Link) {
  		// allowed to access from anywhere. (Would be nice to
  		// mark it external, but we don't have a mechanism for
  		// that.)
@@ -102,7 +102,7 @@ index 2088e13b..5e1e2f7a 100644
  
  	// PE
 diff --git a/src/cmd/link/internal/ld/lib.go b/src/cmd/link/internal/ld/lib.go
-index b9848b23..f57fbbcf 100644
+index cb88f496..36e14c50 100644
 --- a/src/cmd/link/internal/ld/lib.go
 +++ b/src/cmd/link/internal/ld/lib.go
 @@ -584,6 +584,16 @@ func (ctxt *Link) loadlib() {
@@ -123,10 +123,10 @@ index b9848b23..f57fbbcf 100644
  		// This indicates a user requested -linkmode=external.
  		// The startup code uses an import of runtime/cgo to decide
 diff --git a/src/internal/platform/supported.go b/src/internal/platform/supported.go
-index 6f37e368..42af0a0b 100644
+index 321733a4..11285cb6 100644
 --- a/src/internal/platform/supported.go
 +++ b/src/internal/platform/supported.go
-@@ -105,6 +105,11 @@ func MustLinkExternal(goos, goarch string, withCgo bool) bool {
+@@ -121,6 +121,11 @@ func MustLinkExternal(goos, goarch string, withCgo bool) bool {
  			// set up by the dynamic linker, so internal cgo linking
  			// doesn't work. Test case is "go test runtime/cgo".
  			return true

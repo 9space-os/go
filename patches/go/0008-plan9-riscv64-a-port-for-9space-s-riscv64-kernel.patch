@@ -1,4 +1,4 @@
-From a3d5e48922f01405488728e1c0f9c005bd4d4a74 Mon Sep 17 00:00:00 2001
+From bd7b818b07d981ca7ea54443e2a938f27ccec547 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sat, 28 Nov 2026 13:58:07 +0100
 Subject: [PATCH 08/15] plan9/riscv64: a port for 9space's riscv64 kernel
@@ -63,10 +63,10 @@ index e1029af8..928e077e 100644
  	"windows/386":     true,
  	"windows/amd64":   true,
 diff --git a/src/cmd/go/internal/work/exec.go b/src/cmd/go/internal/work/exec.go
-index 19917b70..1f6e0f23 100644
+index ba82a73f..be5d75ce 100644
 --- a/src/cmd/go/internal/work/exec.go
 +++ b/src/cmd/go/internal/work/exec.go
-@@ -2164,6 +2164,7 @@ var objectMagic = [][]byte{
+@@ -2170,6 +2170,7 @@ var objectMagic = [][]byte{
  	{0x00, 0x00, 0x8a, 0x97},                  // Plan 9 amd64
  	{0x00, 0x00, 0x06, 0x47},                  // Plan 9 arm
  	{0x00, 0x00, 0x8c, 0x47},                  // Plan 9 arm64 (9front)

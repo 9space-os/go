@@ -1,4 +1,4 @@
-From 0d667c4bf9251f9d8c27ef10f4b16ac3e2426816 Mon Sep 17 00:00:00 2001
+From 71ec899251c7bc28a60528ff63299929145750ad Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sat, 28 Nov 2026 13:58:07 +0100
 Subject: [PATCH 07/15] cmd/internal/objfile: the arm64 and riscv64 a.outs

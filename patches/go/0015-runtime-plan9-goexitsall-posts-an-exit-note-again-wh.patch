@@ -1,4 +1,4 @@
-From c8fffc03a30c0fbbea01ec48c9dcd5f9983c37fd Mon Sep 17 00:00:00 2001
+From 8b5fa244c1dfad56dc0314ffa4f2b33ee20acc8c Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 15:37:19 +0100
 Subject: [PATCH 15/15] runtime: plan9: goexitsall posts an exit note again

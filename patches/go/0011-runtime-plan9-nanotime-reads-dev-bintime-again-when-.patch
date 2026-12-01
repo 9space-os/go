@@ -1,4 +1,4 @@
-From f03e15587c74578b253441141902cf6e90d0ce6d Mon Sep 17 00:00:00 2001
+From 443f8d742217c638641179f3e9fe1ebe3b47cf93 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:44:07 +0100
 Subject: [PATCH 11/15] runtime: plan9: nanotime reads /dev/bintime again when

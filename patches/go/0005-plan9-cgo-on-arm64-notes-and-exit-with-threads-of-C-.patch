@@ -1,7 +1,7 @@
 From 789138ce6e664b28f12200f8266352a8530999a3 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 23:14:04 +0100
-Subject: [PATCH 05/15] plan9: cgo on arm64; notes and exit with threads of C's
+Subject: [PATCH 05/17] plan9: cgo on arm64; notes and exit with threads of C's
  own
 
 - arm64: load_g and save_g for plan9 (tls_arm64.s): with cgo g is also in

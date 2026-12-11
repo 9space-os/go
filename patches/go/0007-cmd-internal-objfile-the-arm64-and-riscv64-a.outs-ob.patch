@@ -1,7 +1,7 @@
 From 71ec899251c7bc28a60528ff63299929145750ad Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sat, 28 Nov 2026 13:58:07 +0100
-Subject: [PATCH 07/15] cmd/internal/objfile: the arm64 and riscv64 a.outs
+Subject: [PATCH 07/17] cmd/internal/objfile: the arm64 and riscv64 a.outs
  (objdump, nm, addr2line)
 
 objdump said 'unsupported architecture' for 9front's arm64 a.out (R_MAGIC)

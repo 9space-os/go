@@ -1,0 +1,281 @@
+From 963e0602cbc4478f503f0235e1336e8bdc0b75b5 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 2 Dec 2026 18:14:25 +0100
+Subject: [PATCH 16/17] syscall, runtime: plan9: Exec on the first proc, the
+ program's other procs exit first
+
+exec replaces only the calling proc. The runtime's other procs share its
+file descriptors: they slept on and kept every inherited one open (a parent
+reading a pipe never saw its end). And only the first proc (m0) is a child
+its parent waits for (the others are made RFNOWAIT): an Exec on another
+proc left the parent waiting for ever, or, once the others exited, it got
+m0's exit instead of the new program's.
+
+Now Exec checks what it can (the file opens OEXEC and has a header), then
+the runtime has m0 exec: at once when the caller runs there, else m0's note
+handler does it on the note "go: exec" (exec leaves note context: the
+kernel clears notify and notified), after an exit note to every other proc;
+the caller sleeps until its note comes. A failed exec past the check ends
+the program with the error as its status: its other procs are gone.
+runtime.exec is a new syscall stub on every plan9 arch.
+
+Test (toolchain/go tests/prog/rcenv.go, amd64 13/13): Exec's output read
+through a pipe, from m0 and after 8 goroutines; a probe saw the exec run on
+another proc than m0 (pid 260 vs 258) in 5 of 5, output, end and exit
+status right.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/runtime/os3_plan9.go        |  4 +++
+ src/runtime/os_plan9.go         | 62 +++++++++++++++++++++++++++++++++
+ src/runtime/sys_plan9_386.s     |  7 ++++
+ src/runtime/sys_plan9_amd64.s   |  7 ++++
+ src/runtime/sys_plan9_arm.s     |  7 ++++
+ src/runtime/sys_plan9_arm64.s   |  7 ++++
+ src/runtime/sys_plan9_riscv64.s |  7 ++++
+ src/syscall/exec_plan9.go       | 39 ++++++++++++++++++---
+ 8 files changed, 135 insertions(+), 5 deletions(-)
+
+diff --git a/src/runtime/os3_plan9.go b/src/runtime/os3_plan9.go
+index dd157056..fc36f791 100644
+--- a/src/runtime/os3_plan9.go
++++ b/src/runtime/os3_plan9.go
+@@ -39,6 +39,10 @@ func sighandler(_ureg *ureg, note *byte, gp *g) int {
+ 		print("sighandler: note is longer than ERRMAX\n")
+ 		goto Throw
+ 	}
++	// syscall.Exec on a proc other than m0 (os_plan9.go, syscall_runtime_exec)
++	if notestr == "go: exec" {
++		doexec()
++	}
+ 	if isAbortPC(c.pc()) {
+ 		// Never turn abort into a panic.
+ 		goto Throw
+diff --git a/src/runtime/os_plan9.go b/src/runtime/os_plan9.go
+index 06e472b2..f90111cd 100644
+--- a/src/runtime/os_plan9.go
++++ b/src/runtime/os_plan9.go
+@@ -25,6 +25,9 @@ func closefd(fd int32) int32
+ //go:noescape
+ func open(name *byte, mode, perm int32) int32
+ 
++//go:noescape
++func exec(name *byte, argv **byte) int32
++
+ //go:noescape
+ func pread(fd int32, buf unsafe.Pointer, nbytes int32, offset int64) int32
+ 
+@@ -574,6 +577,65 @@ func badnote(note *byte) {
+ 	noted(_NCONT)
+ }
+ 
++// syscall.Exec (syscall/exec_plan9.go). exec replaces only the calling proc:
++// the program's other procs, which share its file descriptors, slept on and
++// kept every inherited one open (a parent reading a pipe never saw its end),
++// and a proc but the first one (m0) is no child its parent waits for (they
++// are made RFNOWAIT): the exec ran there and the parent waited for ever.
++// So m0 execs, after the others are told to exit: at once when the caller
++// runs on m0, else its note handler does on the note "go: exec" (exec
++// leaves note context: the kernel clears notify and notified). The caller
++// then sleeps until m0's exit note ends it. A failed exec ends the program
++// with the error: the runtime's other procs are gone, it cannot go on.
++var execreq struct {
++	argv0 *byte
++	argv  **byte
++}
++
++var execnote = []byte("go: exec\x00")
++var execstatus = []byte("exec\x00")
++
++//go:linkname syscall_runtime_exec syscall.runtime_exec
++func syscall_runtime_exec(argv0 *byte, argv **byte) {
++	if !atomic.Cas(&exiting, 0, 1) {
++		for { // the program exits already
++			usleep(1000000)
++		}
++	}
++	execreq.argv0, execreq.argv = argv0, argv
++	if m0.procid == 0 || getpid() == m0.procid {
++		if iscgo && _cgo_exitall != nil {
++			asmcgocall(_cgo_exitall, nil)
++		}
++		doexec()
++	}
++	exitnote(m0.procid, execnote)
++	for {
++		usleep(1000000)
++	}
++}
++
++// doexec: on m0, the others told to exit, then exec; never returns. It may
++// run in m0's note handler: no write barriers, small frames only.
++//
++//go:nowritebarrierrec
++func doexec() {
++	var buf [_ERRMAX]byte
++	n := copy(buf[:], goexits)
++	copy(buf[n:], execstatus)
++	pid := getpid()
++	for mp := (*m)(atomic.Loadp(unsafe.Pointer(&allm))); mp != nil; mp = mp.alllink {
++		if mp.procid != 0 && mp.procid != pid {
++			exitnote(mp.procid, buf[:])
++		}
++	}
++	exec(execreq.argv0, execreq.argv)
++	n = copy(buf[:len(buf)-1], "exec: ")
++	n += copy(buf[n:len(buf)-1], errstr())
++	buf[n] = 0
++	exits(&buf[0])
++}
++
+ // In a cgo program APE's pthreads include threads of C's own, which are not
+ // the runtime's ms: exit has APE end them (runtime/cgo's gcc_plan9.c).
+ //
+diff --git a/src/runtime/sys_plan9_386.s b/src/runtime/sys_plan9_386.s
+index b4c037e0..03286966 100644
+--- a/src/runtime/sys_plan9_386.s
++++ b/src/runtime/sys_plan9_386.s
+@@ -16,6 +16,13 @@ TEXT runtime·open(SB),NOSPLIT,$0
+ 	MOVL	AX, ret+12(FP)
+ 	RET
+ 
++// func exec(name *byte, argv **byte) int32: returns only when it failed
++TEXT runtime·exec(SB),NOSPLIT,$0
++	MOVL    $7, AX
++	INT     $64
++	MOVL	AX, ret+8(FP)
++	RET
++
+ TEXT runtime·pread(SB),NOSPLIT,$0
+ 	MOVL    $50, AX
+ 	INT     $64
+diff --git a/src/runtime/sys_plan9_amd64.s b/src/runtime/sys_plan9_amd64.s
+index 4c741d1a..6832c8a4 100644
+--- a/src/runtime/sys_plan9_amd64.s
++++ b/src/runtime/sys_plan9_amd64.s
+@@ -12,6 +12,13 @@ TEXT runtime·open(SB),NOSPLIT,$0
+ 	MOVL	AX, ret+16(FP)
+ 	RET
+ 
++// func exec(name *byte, argv **byte) int32: returns only when it failed
++TEXT runtime·exec(SB),NOSPLIT,$0
++	MOVQ	$7, BP
++	SYSCALL
++	MOVL	AX, ret+16(FP)
++	RET
++
+ TEXT runtime·pread(SB),NOSPLIT,$0
+ 	MOVQ	$50, BP
+ 	SYSCALL
+diff --git a/src/runtime/sys_plan9_arm.s b/src/runtime/sys_plan9_arm.s
+index 198a479e..eab39451 100644
+--- a/src/runtime/sys_plan9_arm.s
++++ b/src/runtime/sys_plan9_arm.s
+@@ -58,6 +58,13 @@ TEXT runtime·open(SB),NOSPLIT,$0-16
+ 	MOVW	R0, ret+12(FP)
+ 	RET
+ 
++//func exec(name *byte, argv **byte) int32: returns only when it failed
++TEXT runtime·exec(SB),NOSPLIT,$0-12
++	MOVW    $SYS_EXEC, R0
++	SWI	$0
++	MOVW	R0, ret+8(FP)
++	RET
++
+ //func pread(fd int32, buf unsafe.Pointer, nbytes int32, offset int64) int32
+ TEXT runtime·pread(SB),NOSPLIT,$0-24
+ 	MOVW    $SYS_PREAD, R0
+diff --git a/src/runtime/sys_plan9_arm64.s b/src/runtime/sys_plan9_arm64.s
+index a097ee26..015358b1 100644
+--- a/src/runtime/sys_plan9_arm64.s
++++ b/src/runtime/sys_plan9_arm64.s
+@@ -62,6 +62,13 @@ TEXT runtime·open(SB),NOSPLIT,$0-20
+ 	MOVW	R0, ret+16(FP)
+ 	RET
+ 
++//func exec(name *byte, argv **byte) int32: returns only when it failed
++TEXT runtime·exec(SB),NOSPLIT,$0-20
++	MOVD	$SYS_EXEC, R0
++	SVC
++	MOVW	R0, ret+16(FP)
++	RET
++
+ //func pread(fd int32, buf unsafe.Pointer, nbytes int32, offset int64) int32
+ TEXT runtime·pread(SB),NOSPLIT,$0-36
+ 	MOVD	$SYS_PREAD, R0
+diff --git a/src/runtime/sys_plan9_riscv64.s b/src/runtime/sys_plan9_riscv64.s
+index 7b78599f..1220c2f7 100644
+--- a/src/runtime/sys_plan9_riscv64.s
++++ b/src/runtime/sys_plan9_riscv64.s
+@@ -64,6 +64,13 @@ TEXT runtime·open(SB),NOSPLIT,$0-20
+ 	MOVW	X8, ret+16(FP)
+ 	RET
+ 
++//func exec(name *byte, argv **byte) int32: returns only when it failed
++TEXT runtime·exec(SB),NOSPLIT,$0-20
++	MOV	$SYS_EXEC, X8
++	ECALL
++	MOVW	X8, ret+16(FP)
++	RET
++
+ //func pread(fd int32, buf unsafe.Pointer, nbytes int32, offset int64) int32
+ TEXT runtime·pread(SB),NOSPLIT,$0-36
+ 	MOV	$SYS_PREAD, X8
+diff --git a/src/syscall/exec_plan9.go b/src/syscall/exec_plan9.go
+index 023a0cb7..6bd932b4 100644
+--- a/src/syscall/exec_plan9.go
++++ b/src/syscall/exec_plan9.go
+@@ -554,6 +554,29 @@ func StartProcess(argv0 string, argv []string, attr *ProcAttr) (pid int, handle
+ 	return pid, 0, err
+ }
+ 
++// runtime_exec: os_plan9.go's syscall_runtime_exec; it does not return
++func runtime_exec(argv0 *byte, argv **byte)
++
++// execCheck: argv0 opens for execution (OEXEC: it is there, a file, and
++// executable for this user) and has at least a script's "#!" or a header
++func execCheck(argv0 string) error {
++	const oEXEC = 3
++	fd, err := Open(argv0, oEXEC)
++	if err != nil {
++		return err
++	}
++	defer Close(fd)
++	var b [2]byte
++	n, err := Pread(fd, b[:], 0)
++	if err != nil {
++		return err
++	}
++	if n < len(b) {
++		return NewError("exec header invalid")
++	}
++	return nil
++}
++
+ // Ordinary exec.
+ func Exec(argv0 string, argv []string, envv []string) (err error) {
+ 	if envv != nil {
+@@ -590,12 +613,18 @@ func Exec(argv0 string, argv []string, envv []string) (err error) {
+ 	if err != nil {
+ 		return err
+ 	}
+-	_, _, e1 := Syscall(SYS_EXEC,
+-		uintptr(unsafe.Pointer(argv0p)),
+-		uintptr(unsafe.Pointer(&argvp[0])),
+-		0)
+ 
+-	return e1
++	// exec replaces only one proc: the runtime has the first one exec and the
++	// others exit (runtime_exec), else they kept the inherited file
++	// descriptors open. That is the point of no return, so first what can
++	// be checked here: the file opens for execution and has a header.
++	if err := execCheck(argv0); err != nil {
++		return err
++	}
++	// m0 execs (the proc the parent waits for), the others exit; a failure
++	// past this point ends the program with the error as its status
++	runtime_exec(argv0p, &argvp[0])
++	panic("unreachable")
+ }
+ 
+ // WaitProcess waits until the pid of a

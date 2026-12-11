@@ -372,3 +372,11 @@ The release archive (signature and go.dev's sha256 checked) as a new commit on `
 go1.27.4; `plan9` rebased onto it with `git rebase --onto go1.27.4 go1.27.3 plan9`: the 15
 patches applied without conflict (scripts/patches.sh rewrote only their index lines). Built and
 installed for amd64, 386, arm64 and riscv64.
+
+## 2026-12-11: SYS_SEGPROT (patch 0017); patch 0016 exported
+9space's kernel has a new system call, segprot(2) (54): rights of single pages, never write and
+execute at once (the tree's `man/2/segflush`). `syscall/zsysnum_plan9.go` gets `SYS_SEGPROT = 54`
+(go 4f9412ab), as mksysnum_plan9.sh would make it from `sys.h`; Go's runtime does not use it
+(its code is not generated at run time). The vendored `golang.org/x/sys/plan9` stays upstream's.
+Built for amd64, 386, arm64, riscv64. scripts/patches.sh also wrote patch 0016 (syscall.Exec,
+go 963e0602), which had been committed in go on 2026-12-02 but not exported until now.

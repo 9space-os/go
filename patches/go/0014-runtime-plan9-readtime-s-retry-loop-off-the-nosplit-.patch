@@ -1,7 +1,7 @@
 From cec86085d6c0b8a4d4fbc473f180863e132b6c12 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 14:04:49 +0100
-Subject: [PATCH 14/15] runtime: plan9: readtime's retry loop off the nosplit
+Subject: [PATCH 14/17] runtime: plan9: readtime's retry loop off the nosplit
  chain (plan9/arm64 links again)
 
 f03e1558 put the retry loop for an interrupted read of /dev/bintime into

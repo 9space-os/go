@@ -1,0 +1,30 @@
+From a7b37642b382011a3e4f254ed1c752faecc1b751 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Fri, 11 Dec 2026 13:34:40 +0100
+Subject: [PATCH 18/18] syscall: plan9: ELOOP, for packages that resolve
+ symbolic links themselves
+
+Plan 9 has no symbolic links and no system call returns it, but
+filepath-securejoin and go-billy (go-git) name syscall.ELOOP and do not
+build for plan9 without it. Invented like EACCES and ESPIPE.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/syscall/errors_plan9.go | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/syscall/errors_plan9.go b/src/syscall/errors_plan9.go
+index 74a56596..b9fae88e 100644
+--- a/src/syscall/errors_plan9.go
++++ b/src/syscall/errors_plan9.go
+@@ -46,6 +46,10 @@ var (
+ 	EACCES       = NewError("access permission denied")
+ 	EAFNOSUPPORT = NewError("address family not supported by protocol")
+ 	ESPIPE       = NewError("illegal seek")
++
++	// Plan 9 has no symbolic links, so no system call returns it; packages
++	// that resolve links themselves (filepath-securejoin, go-billy) name it.
++	ELOOP = NewError("too many levels of symbolic links")
+ )
+ 
+ // Notes

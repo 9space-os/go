@@ -1,7 +1,7 @@
 From 8b5fa244c1dfad56dc0314ffa4f2b33ee20acc8c Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 15:37:19 +0100
-Subject: [PATCH 15/17] runtime: plan9: goexitsall posts an exit note again
+Subject: [PATCH 15/18] runtime: plan9: goexitsall posts an exit note again
  when posting fails
 
 goexitsall posted 'go: exit' to each other proc once. Under a stream of

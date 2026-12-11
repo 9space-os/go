@@ -1,7 +1,7 @@
 From 4f9412ab7d5d93c60e67bbe0e724cd35122d216a Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Fri, 11 Dec 2026 06:32:54 +0100
-Subject: [PATCH 17/17] syscall: plan9: SYS_SEGPROT (54), 9space's segprot(2)
+Subject: [PATCH 17/18] syscall: plan9: SYS_SEGPROT (54), 9space's segprot(2)
  for per-page rights
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

@@ -1,7 +1,7 @@
 From 963e0602cbc4478f503f0235e1336e8bdc0b75b5 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Wed, 2 Dec 2026 18:14:25 +0100
-Subject: [PATCH 16/17] syscall, runtime: plan9: Exec on the first proc, the
+Subject: [PATCH 16/18] syscall, runtime: plan9: Exec on the first proc, the
  program's other procs exit first
 
 exec replaces only the calling proc. The runtime's other procs share its

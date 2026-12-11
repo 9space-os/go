@@ -1,7 +1,7 @@
 From bd7b818b07d981ca7ea54443e2a938f27ccec547 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sat, 28 Nov 2026 13:58:07 +0100
-Subject: [PATCH 08/17] plan9/riscv64: a port for 9space's riscv64 kernel
+Subject: [PATCH 08/18] plan9/riscv64: a port for 9space's riscv64 kernel
 
 The OS layer only (Go's riscv64 compiler, assembler and linker are there),
 after plan9/arm64's:

@@ -1,7 +1,7 @@
 From 2f10f000d9019349d35477121aa28dabb1be60f5 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:58:48 +0100
-Subject: [PATCH 12/17] runtime: plan9: a full note queue coalesces a note
+Subject: [PATCH 12/18] runtime: plan9: a full note queue coalesces a note
  already pending (9space: a change of upstream's semantics)
 
 When the queue (64) is full, sendNote failed and sighandler took the

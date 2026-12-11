@@ -380,3 +380,10 @@ execute at once (the tree's `man/2/segflush`). `syscall/zsysnum_plan9.go` gets `
 (its code is not generated at run time). The vendored `golang.org/x/sys/plan9` stays upstream's.
 Built for amd64, 386, arm64, riscv64. scripts/patches.sh also wrote patch 0016 (syscall.Exec,
 go 963e0602), which had been committed in go on 2026-12-02 but not exported until now.
+
+## 2026-12-11: ELOOP (patch 0018)
+`syscall.ELOOP` for plan9 (go a7b37642): Plan 9 has no symbolic links and no system call returns
+it, but filepath-securejoin and go-billy (go-git, used by keen, `tools/keen`) name it and did not
+build for plan9 without it. Invented like EACCES and ESPIPE. With it keen's core packages build
+for amd64, arm64 and 386. The installed trees (`out/$objtype`) get it with the next
+scripts/build.sh and install.sh; cross builds take it from `go/src` at once.

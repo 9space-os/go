@@ -1,0 +1,89 @@
+From bd22fd4e3719b342e3177db8cfdaaeda882f9703 Mon Sep 17 00:00:00 2001
+From: Stefan Hertenberger <erde74@gmail.com>
+Date: Wed, 23 Dec 2026 19:40:00 +0100
+Subject: [PATCH 19/19] syscall: plan9: the child's status pipe stays
+ close-on-exec
+
+forkAndExecInChild moved the pipe with dup when its descriptor was below
+the child's files. On 9front close-on-exec belongs to the descriptor, not
+to the channel (since 2020), and dup makes one without it: the child kept
+the pipe open past its exec, so StartProcess returned at the child's exit,
+or never, if the child waited for its parent (os/exec's tests hung in more
+than half of the runs). cexecPipe now gives the pipe a descriptor above the child's
+files, and it is not moved.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/syscall/exec_plan9.go | 36 +++++++++++++++++++++---------------
+ 1 file changed, 21 insertions(+), 15 deletions(-)
+
+diff --git a/src/syscall/exec_plan9.go b/src/syscall/exec_plan9.go
+index 6bd932b4..d96fe58b 100644
+--- a/src/syscall/exec_plan9.go
++++ b/src/syscall/exec_plan9.go
+@@ -239,15 +239,10 @@ dirloop:
+ 
+ 	// Pass 1: look for fd[i] < i and move those up above len(fd)
+ 	// so that pass 2 won't stomp on an fd it needs later.
+-	if pipe < nextfd {
+-		a1, a2 := int32pair(uintptr(pipe), uintptr(nextfd))
+-		r1, _, _ = RawSyscall(SYS_DUP, a1, a2, 0)
+-		if int32(r1) == -1 {
+-			goto childerror
+-		}
+-		pipe = nextfd
+-		nextfd++
+-	}
++	// The pipe is not moved: dup makes a descriptor without close-on-exec
++	// (9front keeps that per descriptor), and the parent would wait for
++	// the child's exit instead of its exec. cexecPipe has put it at
++	// len(fd) or above, out of pass 2's way.
+ 	for i = 0; i < len(fd); i++ {
+ 		if fd[i] >= 0 && fd[i] < i {
+ 			if nextfd == pipe { // don't stomp on pipe
+@@ -325,20 +320,31 @@ func closeFdExcept(n int, fd1 int, fd2 int, fds []int) {
+ 	RawSyscall(SYS_CLOSE, uintptr(n), 0, 0)
+ }
+ 
+-func cexecPipe(p []int) error {
++func cexecPipe(p []int, min int) error {
+ 	e := Pipe(p)
+ 	if e != nil {
+ 		return e
+ 	}
+ 
+-	fd, e := Open("#d/"+strconv.Itoa(p[1]), O_RDWR|O_CLOEXEC)
++	// Open takes the lowest free descriptor: those below min are held
++	// until one at or above min is found.
++	var low []int
++	fd := -1
++	for {
++		fd, e = Open("#d/"+strconv.Itoa(p[1]), O_RDWR|O_CLOEXEC)
++		if e != nil || fd >= min {
++			break
++		}
++		low = append(low, fd)
++	}
++	for _, l := range low {
++		Close(l)
++	}
++	Close(p[1])
+ 	if e != nil {
+ 		Close(p[0])
+-		Close(p[1])
+ 		return e
+ 	}
+-
+-	Close(p[1])
+ 	p[1] = fd
+ 	return nil
+ }
+@@ -441,7 +447,7 @@ func forkExec(argv0 string, argv []string, attr *ProcAttr) (pid int, err error)
+ 	}
+ 
+ 	// Allocate child status pipe close on exec.
+-	e := cexecPipe(p[:])
++	e := cexecPipe(p[:], len(attr.Files))
+ 
+ 	if e != nil {
+ 		return 0, e

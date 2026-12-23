@@ -1,7 +1,7 @@
-From 06eb1b9318e294972f6f23b474864f96f127dc75 Mon Sep 17 00:00:00 2001
+From 49ee6f45be23061a2b092ce69f1eec4174f65221 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Tue, 3 Nov 2026 19:02:46 +0100
-Subject: [PATCH 02/18] os, net tests on 9front: TestOpenError takes 9front's
+Subject: [PATCH 02/19] os, net tests on 9front: TestOpenError takes 9front's
  form of errors (the kernel puts the name after the error: "file does not
  exist: '/x'"); TestIPv6WriteMsgUDPAddrPortTargetAddrIPVersion skipped on
  plan9 (WriteMsgUDP not supported; it ran only with ::1 configured)
@@ -13,10 +13,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 9 insertions(+)
 
 diff --git a/src/net/udpsock_test.go b/src/net/udpsock_test.go
-index 1700ebaa..88823051 100644
+index 5b690600..66c2a31f 100644
 --- a/src/net/udpsock_test.go
 +++ b/src/net/udpsock_test.go
-@@ -685,6 +685,10 @@ func TestIPv6WriteMsgUDPAddrPortTargetAddrIPVersion(t *testing.T) {
+@@ -705,6 +705,10 @@ func TestIPv6WriteMsgUDPAddrPortTargetAddrIPVersion(t *testing.T) {
  		// OpenBSD's IPv6 sockets are always IPv6-only, according to the man page:
  		// https://man.openbsd.org/ip6#IPV6_V6ONLY
  		t.Skipf("skipping on %v", runtime.GOOS)

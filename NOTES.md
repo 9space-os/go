@@ -387,3 +387,20 @@ it, but filepath-securejoin and go-billy (go-git, used by keen, `tools/keen`) na
 build for plan9 without it. Invented like EACCES and ESPIPE. With it keen's core packages build
 for amd64, arm64 and 386. The installed trees (`out/$objtype`) get it with the next
 scripts/build.sh and install.sh; cross builds take it from `go/src` at once.
+
+## 2026-12-23: go1.27.5; patch 0019 (os/exec's Start hung)
+go1.27.5 (security fixes in net/http, mime, encoding/json) as a new commit on `release`; the 18
+patches rebased without conflict. Built and installed for amd64, 386, arm64, riscv64.
+
+tests/toolchain.sh then hung in `go test os/exec` (10 minutes, TestContext). Not new: the same test
+binary built with go1.27.4 hung in 5 of 8 runs, with 1.27.5 in 6 of 8, each time in another test. The parent waited in forkExec for
+the end of the child's status pipe; the child had exec'd and still held it (`/proc/n/fd`).
+forkAndExecInChild moves the pipe with dup if its descriptor is below the child's files, and on
+9front dup makes a descriptor without close-on-exec: the flag is the descriptor's, not the
+channel's, since 9front's 6a09d2da7 (2020-12-13). So Start returned only at the child's exit; never, if
+the child waits for its parent. Fixed (go bd22fd4e): cexecPipe opens the pipe at a descriptor above
+the child's files and it stays there. os/exec 20/20 runs; `tests/prog/startpipe.go` provokes the
+case (fails with the old syscall package). 9front's own Go has the same code: one for upstream.
+
+Tests with it: run.sh 14/14 on amd64, 386, arm64, riscv64; toolchain.sh amd64 18/18 (not run on the
+others). arm64's guest needs the tree's build-boot.sh after each arm64 kernel build (9qemu.u).

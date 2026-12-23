@@ -1,7 +1,7 @@
-From a7b37642b382011a3e4f254ed1c752faecc1b751 Mon Sep 17 00:00:00 2001
+From c71df7f584c706ab87f6f3faa4a5e7b24a1f0329 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Fri, 11 Dec 2026 13:34:40 +0100
-Subject: [PATCH 18/18] syscall: plan9: ELOOP, for packages that resolve
+Subject: [PATCH 18/19] syscall: plan9: ELOOP, for packages that resolve
  symbolic links themselves
 
 Plan 9 has no symbolic links and no system call returns it, but

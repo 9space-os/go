@@ -34,6 +34,7 @@ Log of the port: `NOTES.md`.
 
 Cross-compiling:
 
+    export GOCACHE=$PWD/build/gocache    # the cache scripts/build.sh empties
     GOOS=plan9 GOARCH=arm64 go/bin/go build -o hello hello.go
 
 On 9front (`cd /; tar xzf go-plan9-amd64.tgz`, or the install CD with `GO_OUT`):

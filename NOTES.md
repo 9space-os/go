@@ -404,3 +404,17 @@ case (fails with the old syscall package). 9front's own Go has the same code: on
 
 Tests with it: run.sh 14/14 on amd64, 386, arm64, riscv64; toolchain.sh amd64 18/18 (not run on the
 others). arm64's guest needs the tree's build-boot.sh after each arm64 kernel build (9qemu.u).
+
+## 2026-12-27: cgo removed; standard Go only
+User's decision: Go on 9space is standard Go, without cgo (as upstream has plan9: `cgoEnabled`
+false, `CgoSupported` off). The three cgo patches (amd64, 386, arm64 of 2026-11-03: external
+linking with toolchain/gcc against APE, `_goprivates`, the heap segment, `badnote`,
+`_cgo_exitall`) are dropped from the branch `plan9`; the later patches rebased onto go1.27.5
+without them (16 patches now, renumbered). What they had brought in that is not cgo stays:
+the arm64 and riscv64 magics in cmd/go's `objectMagic` (now in the riscv64 port's patch).
+Removed with them: the riscv64 port's `heapSegBase`, `segattach`/`segbrk` and its `badnote`
+call (sigtramp without g calls `badsignal2`, as on the other ports), syscall.Exec's call of
+`_cgo_exitall`, `tests/cgo`. In the tree: APE's `__pthread_killothers` (only Go's cgo called it),
+the CD's cgo check (`sys/src/build/host/tests/go`: now `go env CGO_ENABLED` is 0).
+Why: cgo tied Go to APE, pthreads, libgcc's start and gcc's linker script; each change there
+could break it. Without it Go depends only on the kernel's system calls.

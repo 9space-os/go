@@ -1,7 +1,7 @@
-From 261b39ebdd6e19a87a9ac04aafaebe48493858be Mon Sep 17 00:00:00 2001
+From 164090973af04505fe24fcbc7baea4c452a1bef8 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Thu, 5 Nov 2026 15:19:32 +0100
-Subject: [PATCH 06/19] syscall: plan9: rc's functions and the wait message as
+Subject: [PATCH 03/16] syscall: plan9: rc's functions and the wait message as
  Plan 9 has them
 
 A child's /env got every value with a NUL after it: right for a variable (a

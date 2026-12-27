@@ -1,7 +1,7 @@
-From 3f526113ff28f46d5ad11ef20086ba0b3b6b593b Mon Sep 17 00:00:00 2001
+From d08dc1675fb9909af12ae0d267410bd15223dd8c Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sat, 28 Nov 2026 13:58:07 +0100
-Subject: [PATCH 08/19] plan9/riscv64: a port for 9space's riscv64 kernel
+Subject: [PATCH 05/16] plan9/riscv64: a port for 9space's riscv64 kernel
 
 The OS layer only (Go's riscv64 compiler, assembler and linker are there),
 after plan9/arm64's:
@@ -26,21 +26,21 @@ with objdump. Not run in a guest yet.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  src/cmd/dist/build.go                         |   1 +
- src/cmd/go/internal/work/exec.go              |   1 +
+ src/cmd/go/internal/work/exec.go              |   2 +
  src/cmd/link/internal/riscv64/obj.go          |  15 +
  .../x/sys/plan9/asm_plan9_riscv64.s           |  30 ++
- .../x/sys/plan9/zsyscall_plan9_riscv64.go     | 284 ++++++++++++++++
+ .../x/sys/plan9/zsyscall_plan9_riscv64.go     | 284 +++++++++++++++++
  src/debug/plan9obj/file.go                    |   2 +-
- src/debug/plan9obj/plan9obj.go                |   4 +
+ src/debug/plan9obj/plan9obj.go                |   8 +
  src/internal/platform/zosarch.go              |   2 +
- src/runtime/defs_plan9_riscv64.go             | 110 ++++++
- src/runtime/os_plan9_riscv64.go               |  13 +
- src/runtime/rt0_plan9_riscv64.s               |  18 +
- src/runtime/sys_plan9_riscv64.s               | 317 ++++++++++++++++++
+ src/runtime/defs_plan9_riscv64.go             | 110 +++++++
+ src/runtime/os_plan9_riscv64.go               |   8 +
+ src/runtime/rt0_plan9_riscv64.s               |  18 ++
+ src/runtime/sys_plan9_riscv64.s               | 300 ++++++++++++++++++
  src/runtime/tls_riscv64.s                     |   9 +
- src/syscall/asm_plan9_riscv64.s               | 178 ++++++++++
- src/syscall/zsyscall_plan9_riscv64.go         | 284 ++++++++++++++++
- 15 files changed, 1267 insertions(+), 1 deletion(-)
+ src/syscall/asm_plan9_riscv64.s               | 178 +++++++++++
+ src/syscall/zsyscall_plan9_riscv64.go         | 284 +++++++++++++++++
+ 15 files changed, 1250 insertions(+), 1 deletion(-)
  create mode 100644 src/cmd/vendor/golang.org/x/sys/plan9/asm_plan9_riscv64.s
  create mode 100644 src/cmd/vendor/golang.org/x/sys/plan9/zsyscall_plan9_riscv64.go
  create mode 100644 src/runtime/defs_plan9_riscv64.go
@@ -51,25 +51,26 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 src/syscall/zsyscall_plan9_riscv64.go
 
 diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
-index e1029af8..928e077e 100644
+index cc45644b..7616b74a 100644
 --- a/src/cmd/dist/build.go
 +++ b/src/cmd/dist/build.go
 @@ -1828,6 +1828,7 @@ var cgoEnabled = map[string]bool{
- 	"plan9/amd64":     true,
+ 	"plan9/amd64":     false,
  	"plan9/arm":       false,
- 	"plan9/arm64":     true,
+ 	"plan9/arm64":     false,
 +	"plan9/riscv64":   false,
  	"solaris/amd64":   true,
  	"windows/386":     true,
  	"windows/amd64":   true,
 diff --git a/src/cmd/go/internal/work/exec.go b/src/cmd/go/internal/work/exec.go
-index ba82a73f..be5d75ce 100644
+index a1647e56..be5d75ce 100644
 --- a/src/cmd/go/internal/work/exec.go
 +++ b/src/cmd/go/internal/work/exec.go
-@@ -2170,6 +2170,7 @@ var objectMagic = [][]byte{
+@@ -2169,6 +2169,8 @@ var objectMagic = [][]byte{
+ 	{0x00, 0x00, 0x01, 0xEB},                  // Plan 9 i386
  	{0x00, 0x00, 0x8a, 0x97},                  // Plan 9 amd64
  	{0x00, 0x00, 0x06, 0x47},                  // Plan 9 arm
- 	{0x00, 0x00, 0x8c, 0x47},                  // Plan 9 arm64 (9front)
++	{0x00, 0x00, 0x8c, 0x47},                  // Plan 9 arm64 (9front)
 +	{0x00, 0x00, 0x0e, 0x17},                  // Plan 9 riscv64 (9space)
  	{0x00, 0x61, 0x73, 0x6D},                  // WASM
  	{0x01, 0xDF},                              // XCOFF 32bit
@@ -434,32 +435,36 @@ index 00000000..3d53a445
 +	return
 +}
 diff --git a/src/debug/plan9obj/file.go b/src/debug/plan9obj/file.go
-index ad17d7d9..7da2b901 100644
+index 0880c3cc..7da2b901 100644
 --- a/src/debug/plan9obj/file.go
 +++ b/src/debug/plan9obj/file.go
 @@ -130,7 +130,7 @@ func (f *File) Close() error {
  func parseMagic(magic []byte) (uint32, error) {
  	m := binary.BigEndian.Uint32(magic)
  	switch m {
--	case Magic386, MagicAMD64, MagicARM, magicARM64:
+-	case Magic386, MagicAMD64, MagicARM:
 +	case Magic386, MagicAMD64, MagicARM, magicARM64, magicRISCV64:
  		return m, nil
  	}
  	return 0, &formatError{0, "bad magic number", magic}
 diff --git a/src/debug/plan9obj/plan9obj.go b/src/debug/plan9obj/plan9obj.go
-index 61ebfb7a..21c48344 100644
+index 7a194514..21c48344 100644
 --- a/src/debug/plan9obj/plan9obj.go
 +++ b/src/debug/plan9obj/plan9obj.go
-@@ -38,3 +38,7 @@ const (
- // magicARM64 is 9front's arm64 a.out (7l), R_MAGIC; unexported, so as not
- // to add to the package's API.
- const magicARM64 = (4*28+0)*28 + 7 + Magic64
+@@ -34,3 +34,11 @@ const (
+ 	MagicAMD64 = (4*26+0)*26 + 7 + Magic64
+ 	MagicARM   = (4*20+0)*20 + 7
+ )
++
++// magicARM64 is 9front's arm64 a.out (7l), R_MAGIC; unexported, so as not
++// to add to the package's API.
++const magicARM64 = (4*28+0)*28 + 7 + Magic64
 +
 +// magicRISCV64 is 9space's riscv64 a.out, Y_MAGIC (the 32-byte header);
 +// unexported for the same reason.
 +const magicRISCV64 = (4*30+0)*30 + 7
 diff --git a/src/internal/platform/zosarch.go b/src/internal/platform/zosarch.go
-index 7dd51fbf..b64a0482 100644
+index 1e3ff79d..16d38991 100644
 --- a/src/internal/platform/zosarch.go
 +++ b/src/internal/platform/zosarch.go
 @@ -53,6 +53,7 @@ var List = []OSArch{
@@ -471,9 +476,9 @@ index 7dd51fbf..b64a0482 100644
  	{"wasip1", "wasm"},
  	{"windows", "386"},
 @@ -106,6 +107,7 @@ var distInfo = map[OSArch]osArchInfo{
- 	{"plan9", "amd64"}:     {CgoSupported: true},
+ 	{"plan9", "amd64"}:     {},
  	{"plan9", "arm"}:       {},
- 	{"plan9", "arm64"}:     {CgoSupported: true},
+ 	{"plan9", "arm64"}:     {},
 +	{"plan9", "riscv64"}:   {},
  	{"solaris", "amd64"}:   {CgoSupported: true},
  	{"wasip1", "wasm"}:     {},
@@ -596,10 +601,10 @@ index 00000000..95db5569
 +func sigpanictramp()
 diff --git a/src/runtime/os_plan9_riscv64.go b/src/runtime/os_plan9_riscv64.go
 new file mode 100644
-index 00000000..0ff95427
+index 00000000..1666c88c
 --- /dev/null
 +++ b/src/runtime/os_plan9_riscv64.go
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,8 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -608,11 +613,6 @@ index 00000000..0ff95427
 +
 +// cputicks is asm_riscv64.s's RDTIME: 9space's riscv64 kernel lets user
 +// mode read the counters (scounteren 7, 9/riscv64/trap.c).
-+
-+// The runtime's heap segment in a cgo program (mem_plan9.go); plan9/riscv64
-+// has no cgo yet. The user space is 256 GB (USTKTOP, sv39), a segment at
-+// most 8 GB (SEGMAPSIZE): from 64 GB on, far above the break.
-+const heapSegBase = 0x1000000000
 diff --git a/src/runtime/rt0_plan9_riscv64.s b/src/runtime/rt0_plan9_riscv64.s
 new file mode 100644
 index 00000000..6fdf965b
@@ -639,10 +639,10 @@ index 00000000..6fdf965b
 +GLOBL _tos(SB), NOPTR, $8
 diff --git a/src/runtime/sys_plan9_riscv64.s b/src/runtime/sys_plan9_riscv64.s
 new file mode 100644
-index 00000000..21f68d10
+index 00000000..c1c4e26b
 --- /dev/null
 +++ b/src/runtime/sys_plan9_riscv64.s
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,300 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -733,20 +733,6 @@ index 00000000..21f68d10
 +TEXT runtime·exits(SB),NOSPLIT,$0-8
 +	MOV	$SYS_EXITS, X8
 +	ECALL
-+	RET
-+
-+//func segattach(attr int32, class *byte, va unsafe.Pointer, len uintptr) uintptr
-+TEXT runtime·segattach(SB),NOSPLIT,$0-40
-+	MOV	$SYS_SEGATTACH, X8
-+	ECALL
-+	MOV	X8, ret+32(FP)
-+	RET
-+
-+//func segbrk(saddr, addr unsafe.Pointer) int32
-+TEXT runtime·segbrk(SB),NOSPLIT,$0-20
-+	MOV	$SYS_SEGBRK, X8
-+	ECALL
-+	MOVW	X8, ret+16(FP)
 +	RET
 +
 +//func brk_(addr unsafe.Pointer) int32
@@ -913,10 +899,7 @@ index 00000000..21f68d10
 +	CALL	runtime·noted(SB)
 +	JMP	0(PC)
 +bad:
-+	// no g or m: a note before the runtime has them
-+	MOV	note+8(FP), T0
-+	MOV	T0, 8(X2)		// badnote's argument, over ureg's slot
-+	CALL	runtime·badnote(SB)	// does not return
++	CALL	runtime·badsignal2(SB)	// will exit
 +	JMP	0(PC)
 +
 +//func sigpanictramp()
@@ -961,7 +944,7 @@ index 00000000..21f68d10
 +	MOV	T2, ret_len+8(FP)
 +	RET
 diff --git a/src/runtime/tls_riscv64.s b/src/runtime/tls_riscv64.s
-index 2aeb89aa..393e49a2 100644
+index 2aeb89aa..de0d8bd4 100644
 --- a/src/runtime/tls_riscv64.s
 +++ b/src/runtime/tls_riscv64.s
 @@ -7,6 +7,14 @@
@@ -969,7 +952,7 @@ index 2aeb89aa..393e49a2 100644
  #include "textflag.h"
  
 +#ifdef GOOS_plan9
-+// Plan 9 has no TLS, and plan9/riscv64 no cgo: g is only ever in X27.
++// Plan 9 has no TLS and no cgo: g is only ever in X27.
 +TEXT runtime·save_g(SB),NOSPLIT|NOFRAME,$0-0
 +	RET
 +

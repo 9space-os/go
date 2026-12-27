@@ -58,11 +58,10 @@ bin/	go, gofmt
 pkg/tool/plan9_@objtype@/	compile, link, asm, vet, ...
 src/	std and cmd
 
-go finds this tree as /@objtype@/go; set $GOROOT for another place. cgo with
-the native gcc installed (/@objtype@/gnu): CGO_ENABLED=1 CC=gcc; without it
-CGO_ENABLED=0, the default. The build cache is in $home/lib/cache/go-build (GOCACHE),
-modules in $home/go (GOPATH). go get reaches proxy.golang.org over https: it
-needs the CA roots in /sys/lib/tls/ca.pem
+go finds this tree as /@objtype@/go; set $GOROOT for another place. There is
+no cgo (CGO_ENABLED=0): programs are pure Go. The build cache is in
+$home/lib/cache/go-build (GOCACHE), modules in $home/go (GOPATH). go get
+reaches proxy.golang.org over https: it needs the CA roots in /sys/lib/tls/ca.pem
 R
 cd "$OUT"
 tar -czf "go-plan9-$A.tgz" "$A/go"

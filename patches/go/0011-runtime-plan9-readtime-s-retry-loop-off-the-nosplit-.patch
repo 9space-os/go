@@ -1,7 +1,7 @@
-From 68dc0c3071e0772d331d5f797d1d407374da6828 Mon Sep 17 00:00:00 2001
+From 7abaef211cdd0d4f875bfbf3e7eff13adc99dfbc Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 14:04:49 +0100
-Subject: [PATCH 14/19] runtime: plan9: readtime's retry loop off the nosplit
+Subject: [PATCH 11/16] runtime: plan9: readtime's retry loop off the nosplit
  chain (plan9/arm64 links again)
 
 f03e1558 put the retry loop for an interrupted read of /dev/bintime into
@@ -28,10 +28,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 25 insertions(+), 15 deletions(-)
 
 diff --git a/src/runtime/os_plan9.go b/src/runtime/os_plan9.go
-index 8b8a2de7..2a6e4bcf 100644
+index 659438dd..714c3289 100644
 --- a/src/runtime/os_plan9.go
 +++ b/src/runtime/os_plan9.go
-@@ -598,25 +598,35 @@ func readtime(t *uint64, min, n int) int {
+@@ -561,25 +561,35 @@ func readtime(t *uint64, min, n int) int {
  		fatal("/dev/bintime not opened")
  	}
  	const uint64size = 8

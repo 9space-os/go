@@ -1,7 +1,7 @@
-From bd22fd4e3719b342e3177db8cfdaaeda882f9703 Mon Sep 17 00:00:00 2001
+From 79b2b627d933c7be040b94e2e0a70fe0b3ffc83b Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Wed, 23 Dec 2026 19:40:00 +0100
-Subject: [PATCH 19/19] syscall: plan9: the child's status pipe stays
+Subject: [PATCH 16/16] syscall: plan9: the child's status pipe stays
  close-on-exec
 
 forkAndExecInChild moved the pipe with dup when its descriptor was below

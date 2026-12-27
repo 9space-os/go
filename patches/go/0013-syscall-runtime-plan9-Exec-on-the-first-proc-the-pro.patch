@@ -1,7 +1,7 @@
-From ed6ba12b8d137a076906179d6533149618b7b5f7 Mon Sep 17 00:00:00 2001
+From aa7961e652abffcc7a7606d756d6224ce4f957d2 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Wed, 2 Dec 2026 18:14:25 +0100
-Subject: [PATCH 16/19] syscall, runtime: plan9: Exec on the first proc, the
+Subject: [PATCH 13/16] syscall, runtime: plan9: Exec on the first proc, the
  program's other procs exit first
 
 exec replaces only the calling proc. The runtime's other procs share its
@@ -27,14 +27,14 @@ status right.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  src/runtime/os3_plan9.go        |  4 +++
- src/runtime/os_plan9.go         | 62 +++++++++++++++++++++++++++++++++
+ src/runtime/os_plan9.go         | 59 +++++++++++++++++++++++++++++++++
  src/runtime/sys_plan9_386.s     |  7 ++++
  src/runtime/sys_plan9_amd64.s   |  7 ++++
  src/runtime/sys_plan9_arm.s     |  7 ++++
  src/runtime/sys_plan9_arm64.s   |  7 ++++
  src/runtime/sys_plan9_riscv64.s |  7 ++++
- src/syscall/exec_plan9.go       | 39 ++++++++++++++++++---
- 8 files changed, 135 insertions(+), 5 deletions(-)
+ src/syscall/exec_plan9.go       | 39 +++++++++++++++++++---
+ 8 files changed, 132 insertions(+), 5 deletions(-)
 
 diff --git a/src/runtime/os3_plan9.go b/src/runtime/os3_plan9.go
 index dd157056..fc36f791 100644
@@ -52,7 +52,7 @@ index dd157056..fc36f791 100644
  		// Never turn abort into a panic.
  		goto Throw
 diff --git a/src/runtime/os_plan9.go b/src/runtime/os_plan9.go
-index 06e472b2..f90111cd 100644
+index 80250b1b..95ad2cdf 100644
 --- a/src/runtime/os_plan9.go
 +++ b/src/runtime/os_plan9.go
 @@ -25,6 +25,9 @@ func closefd(fd int32) int32
@@ -65,8 +65,8 @@ index 06e472b2..f90111cd 100644
  //go:noescape
  func pread(fd int32, buf unsafe.Pointer, nbytes int32, offset int64) int32
  
-@@ -574,6 +577,65 @@ func badnote(note *byte) {
- 	noted(_NCONT)
+@@ -543,6 +546,62 @@ func badsignal2() {
+ 	exits(&_badsignal[0])
  }
  
 +// syscall.Exec (syscall/exec_plan9.go). exec replaces only the calling proc:
@@ -96,9 +96,6 @@ index 06e472b2..f90111cd 100644
 +	}
 +	execreq.argv0, execreq.argv = argv0, argv
 +	if m0.procid == 0 || getpid() == m0.procid {
-+		if iscgo && _cgo_exitall != nil {
-+			asmcgocall(_cgo_exitall, nil)
-+		}
 +		doexec()
 +	}
 +	exitnote(m0.procid, execnote)
@@ -128,11 +125,11 @@ index 06e472b2..f90111cd 100644
 +	exits(&buf[0])
 +}
 +
- // In a cgo program APE's pthreads include threads of C's own, which are not
- // the runtime's ms: exit has APE end them (runtime/cgo's gcc_plan9.c).
- //
+ func raisebadsignal(sig uint32) {
+ 	badsignal2()
+ }
 diff --git a/src/runtime/sys_plan9_386.s b/src/runtime/sys_plan9_386.s
-index b4c037e0..03286966 100644
+index 4eefeaf8..7d6047ab 100644
 --- a/src/runtime/sys_plan9_386.s
 +++ b/src/runtime/sys_plan9_386.s
 @@ -16,6 +16,13 @@ TEXT runtime·open(SB),NOSPLIT,$0
@@ -150,7 +147,7 @@ index b4c037e0..03286966 100644
  	MOVL    $50, AX
  	INT     $64
 diff --git a/src/runtime/sys_plan9_amd64.s b/src/runtime/sys_plan9_amd64.s
-index 4c741d1a..6832c8a4 100644
+index 67cff825..5ed75def 100644
 --- a/src/runtime/sys_plan9_amd64.s
 +++ b/src/runtime/sys_plan9_amd64.s
 @@ -12,6 +12,13 @@ TEXT runtime·open(SB),NOSPLIT,$0
@@ -168,7 +165,7 @@ index 4c741d1a..6832c8a4 100644
  	MOVQ	$50, BP
  	SYSCALL
 diff --git a/src/runtime/sys_plan9_arm.s b/src/runtime/sys_plan9_arm.s
-index 198a479e..eab39451 100644
+index e1faacec..2a7c6f3b 100644
 --- a/src/runtime/sys_plan9_arm.s
 +++ b/src/runtime/sys_plan9_arm.s
 @@ -58,6 +58,13 @@ TEXT runtime·open(SB),NOSPLIT,$0-16
@@ -186,7 +183,7 @@ index 198a479e..eab39451 100644
  TEXT runtime·pread(SB),NOSPLIT,$0-24
  	MOVW    $SYS_PREAD, R0
 diff --git a/src/runtime/sys_plan9_arm64.s b/src/runtime/sys_plan9_arm64.s
-index a097ee26..015358b1 100644
+index 9d22f1c6..8b39fe8a 100644
 --- a/src/runtime/sys_plan9_arm64.s
 +++ b/src/runtime/sys_plan9_arm64.s
 @@ -62,6 +62,13 @@ TEXT runtime·open(SB),NOSPLIT,$0-20
@@ -204,7 +201,7 @@ index a097ee26..015358b1 100644
  TEXT runtime·pread(SB),NOSPLIT,$0-36
  	MOVD	$SYS_PREAD, R0
 diff --git a/src/runtime/sys_plan9_riscv64.s b/src/runtime/sys_plan9_riscv64.s
-index 7b78599f..1220c2f7 100644
+index 48aee82e..4481043c 100644
 --- a/src/runtime/sys_plan9_riscv64.s
 +++ b/src/runtime/sys_plan9_riscv64.s
 @@ -64,6 +64,13 @@ TEXT runtime·open(SB),NOSPLIT,$0-20

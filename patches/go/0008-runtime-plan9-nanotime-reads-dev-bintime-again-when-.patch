@@ -1,7 +1,7 @@
-From a95b016b47fc23d086073061658a875dab2d56be Mon Sep 17 00:00:00 2001
+From f644ea4ac0f5e4ddc13d578530abd3abcda78594 Mon Sep 17 00:00:00 2001
 From: Stefan Hertenberger <erde74@gmail.com>
 Date: Sun, 29 Nov 2026 04:44:07 +0100
-Subject: [PATCH 11/19] runtime: plan9: nanotime reads /dev/bintime again when
+Subject: [PATCH 08/16] runtime: plan9: nanotime reads /dev/bintime again when
  interrupted
 
 A system call comes back -1 "interrupted" while a note is pending: here
@@ -22,10 +22,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 15 insertions(+), 3 deletions(-)
 
 diff --git a/src/runtime/os_plan9.go b/src/runtime/os_plan9.go
-index 0a28b68e..8b8a2de7 100644
+index 85e1ecdb..659438dd 100644
 --- a/src/runtime/os_plan9.go
 +++ b/src/runtime/os_plan9.go
-@@ -598,9 +598,21 @@ func readtime(t *uint64, min, n int) int {
+@@ -561,9 +561,21 @@ func readtime(t *uint64, min, n int) int {
  		fatal("/dev/bintime not opened")
  	}
  	const uint64size = 8
